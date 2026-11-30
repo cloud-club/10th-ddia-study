@@ -42,14 +42,15 @@ ddia-study/
 
 ## 대시보드 로컬 미리보기
 
-빌더는 Python 표준 라이브러리만 사용합니다. 단위 테스트에는 Node.js 22+, 브라우저 회귀 검사에는 고정 버전 Playwright를 사용합니다.
+빌더는 Python 표준 라이브러리를 사용합니다. Node.js 22.12+로 Mermaid 브라우저 자산을 준비하고, 고정 버전 Playwright로 브라우저 회귀 검사를 실행합니다.
 
 ```bash
+npm ci --include=dev
+npm run build:reader-assets
 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 python3 scripts/validate_study.py
 python3 scripts/build_dashboard.py
 python3 scripts/verify_dashboard.py
-npm ci --include=dev
 npm test
 npx playwright install chromium
 npm run test:browser

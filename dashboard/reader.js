@@ -67,6 +67,68 @@
   template.content.querySelectorAll('pre').forEach(pre => {pre.tabIndex=0;});
   return template.content;
  }
+ function renderMermaid(body) {
+  const blocks = [...body.querySelectorAll('pre > code.language-mermaid')];
+  if (!blocks.length) return Promise.resolve(false);
+  const worker = root.document.createElement('iframe');
+  // Do not grant allow-same-origin: diagrams must not see dashboard DOM or storage.
+  worker.setAttribute('sandbox', 'allow-scripts');
+  worker.setAttribute('aria-hidden', 'true');
+  worker.tabIndex = -1;
+  worker.className = 'mermaid-worker';
+  worker.src = './mermaid-frame.html?v=2';
+  const pending = new Set(blocks.keys());
+  let rendered = false;
+  return new Promise(resolve => {
+   function finish() {
+    root.clearTimeout(timer);
+    root.removeEventListener('message', onResult);
+    pending.forEach(index => markFailed(blocks[index].parentElement));
+    pending.clear();
+    worker.remove();
+    resolve(rendered);
+   }
+   function markFailed(pre) {
+    const message = root.document.createElement('p');
+    message.className = 'mermaid-fallback';
+    message.textContent = 'Mermaid 그림을 표시하지 못했습니다. 아래에 원본 코드를 남겼습니다.';
+    pre.before(message);
+   }
+   async function onResult(event) {
+    if (event.origin !== 'null' || event.source !== worker.contentWindow || event.data?.type !== 'ddia-mermaid-result') return;
+    const {index, svg} = event.data;
+    if (!pending.has(index)) return;
+    const pre = blocks[index].parentElement;
+    if (typeof svg === 'string') {
+     const img = root.document.createElement('img');
+     img.alt = `Mermaid 다이어그램 ${index+1}`;
+     // An SVG used as an image cannot execute scripts, CSS/HTML in the reader, or links.
+     const url = root.URL.createObjectURL(new root.Blob([svg], {type:'image/svg+xml'}));
+     img.src = url;
+     try {await img.decode();} catch {root.URL.revokeObjectURL(url);}
+     if (!pending.has(index)) {root.URL.revokeObjectURL(url);return;}
+     if (img.naturalWidth) {
+      const figure = root.document.createElement('figure');
+      figure.className = 'mermaid-diagram';
+      figure.tabIndex = 0;
+      figure.setAttribute('aria-label', 'Mermaid 그림 · 넓은 그림은 가로로 스크롤');
+      img.style.setProperty('--mermaid-readable-width', `${Math.min(img.naturalWidth, 560)}px`);
+      figure.append(img);
+      pre.replaceWith(figure);
+      rendered = true;
+     } else markFailed(pre);
+    } else markFailed(pre);
+    pending.delete(index);
+    if (!pending.size) finish();
+   }
+   const timer = root.setTimeout(finish, 15000);
+   root.addEventListener('message', onResult);
+   worker.addEventListener('load', () => {
+    worker.contentWindow?.postMessage({type:'ddia-mermaid-render', sources:blocks.map(code=>code.textContent)}, '*');
+   }, {once:true});
+   root.document.body.append(worker);
+  });
+ }
  function originalHTMLURL(note, page = root.location.href) {
   const path=note.path;
   if (typeof path !== 'string' || /[\\\x00-\x1f\x7f]/.test(path) || /%(?:25)*(?:2e|2f|5c)/i.test(path)) throw new Error('HTML 원본 경로 오류');
@@ -110,7 +172,9 @@
     });
    } else body.replaceChildren(markdown(note,data.notes));
    status.hidden=true;$('#note-article').hidden=false;
-   if(root.location.hash){let id;try{id=decodeURIComponent(root.location.hash.slice(1));}catch{id='';}root.document.getElementById(id)?.scrollIntoView();}
+   function scrollToAnchor(){if(root.location.hash){let id;try{id=decodeURIComponent(root.location.hash.slice(1));}catch{id='';}root.document.getElementById(id)?.scrollIntoView();}}
+   scrollToAnchor();
+   if(note.format === 'markdown') renderMermaid(body).then(rendered=>{if(rendered) scrollToAnchor();});
   } catch(error) {status.textContent=`노트를 불러오지 못했습니다. ${error.message}`;status.setAttribute('role','alert');$('#retry').hidden=false;}
  }
  const api={safeURL,resolveURL,findNote,markdown,originalHTMLURL,init};

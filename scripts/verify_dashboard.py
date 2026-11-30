@@ -37,10 +37,11 @@ class Assets(HTMLParser):
 
 
 def main():
-    for entry in ("index.html", "reader.html"):
+    for entry in ("index.html", "reader.html", "mermaid-frame.html"):
         path = checked_path(DASHBOARD / entry, DASHBOARD)
         assert path.is_file(), f"Missing asset: {entry}"
         Assets().feed(path.read_text(encoding="utf-8"))
+    assert (DASHBOARD / "vendor" / "MERMAID-LICENSE").is_file(), "Missing Mermaid license"
     data = json.loads((DASHBOARD / "data.json").read_text(encoding="utf-8"))
     assert data["totals"] == {"members": len(data["members"]), "notes": len(data["notes"]), "topics": len(data["topics"])}
     ids = {node["id"] for node in data["graph"]["nodes"]}

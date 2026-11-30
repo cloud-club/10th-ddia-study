@@ -17,4 +17,6 @@ exports/
 
 dashboard/data.json
 dashboard/content/
+dashboard/vendor/mermaid-*.min.js
+dashboard/vendor/MERMAID-LICENSE
 node_modules/

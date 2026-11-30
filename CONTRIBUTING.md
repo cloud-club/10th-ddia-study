@@ -65,6 +65,8 @@ summary: 저장 구조의 차이를 설명합니다.
 이미지·CSS·폰트는 노트 옆 `assets/` 등에 두고 상대경로로 연결합니다. 로컬 링크는 해당 멤버의 `notes/` 밖으로 벗어나면 안 됩니다. 경로의 공백·한글은 URL에서 인코딩되며, HTML의 `src`/`href`도 검증합니다.
 
 ```bash
+npm ci --include=dev
+npm run build:reader-assets
 python3 scripts/validate_study.py
 python3 scripts/build_dashboard.py --repo-url https://github.com/cloud-club/10th-ddia-study --branch main
 python3 scripts/verify_dashboard.py
@@ -72,6 +74,8 @@ python3 -m http.server 8000 --directory dashboard
 ```
 
 빌드는 `dashboard/data.json`과 `dashboard/content/members/<id>/notes/`를 생성하며 상대 디렉터리 구조를 보존합니다. `dashboard/content/`는 매 빌드마다 교체되므로 직접 수정하지 않습니다. Pages에는 생성된 `dashboard/` 전체가 필요합니다.
+
+Markdown에서 `mermaid` 코드 블록을 쓰면 대시보드 본문에 그림이 자동 표시됩니다. 문법이 틀리거나 노트가 Mermaid 초기화 설정을 직접 지정하면 원본 코드를 표시합니다. 도식은 이미지로 표시하므로 클릭 링크는 실행되지 않습니다.
 
 HTML/HTM은 메타데이터 주석만 제거한 원본을 배포합니다. 내부 읽기 화면은 해당 파일을 iframe으로 열며, **새 탭으로 열기**도 같은 원본 주소를 사용합니다. HTML의 스크립트·SVG·폼·로컬 저장소를 차단하지 않습니다. HTML은 대시보드와 같은 출처에서 실행되므로 신뢰할 수 있는 파일만 게시하고, PR에서 스크립트와 외부 통신도 검토합니다. Markdown의 안전한 렌더링은 별도로 유지됩니다.
 

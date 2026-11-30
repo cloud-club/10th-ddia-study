@@ -53,12 +53,12 @@ test('HTML is not sanitized or wrapped in standalone reader chrome',()=>{
  assert.doesNotMatch(js,/htmlDocument|\.srcdoc\s*=|Content-Security-Policy|html-standalone/);
  assert.doesNotMatch(css,/html-standalone/);
  assert.match(html,/원본 HTML/);assert.match(html,/스크립트/);assert.match(html,/저장소/);assert.doesNotMatch(html,/차단됩니다|읽기 전용/);
- assert.ok(html.includes('reader.css?v=reader-3'));
- assert.ok(html.includes('reader.js?v=reader-4'));
+ assert.ok(html.includes('reader.css?v=reader-4'));
+ assert.ok(html.includes('reader.js?v=reader-5'));
 });
 test('reader shell loads pinned local dependencies for Markdown',()=>{
  const html=fs.readFileSync(`${__dirname}/reader.html`,'utf8');
  assert.match(html,/vendor\/marked-15\.0\.12\.umd\.js/);
  assert.match(html,/vendor\/purify-3\.4\.17\.min\.js/);
- assert.doesNotMatch(html,/allow-scripts|allow-same-origin/);
+ assert.doesNotMatch(html,/allow-scripts|allow-same-origin|vendor\/mermaid-/);
 });
