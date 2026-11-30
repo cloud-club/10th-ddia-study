@@ -140,6 +140,62 @@ test('missing note and fetch errors show accessible recovery states',async()=>{
  const p=await pageFor('missing');assert.match(await p.locator('#reader-status').textContent(),/찾을 수 없습니다/);assert.equal(await p.locator('#note-article').isVisible(),false);await p.close();
  const q=await pageFor(first.id,{failure:true});assert.match(await q.locator('#reader-status').textContent(),/503/);assert.equal(await q.locator('#retry').isVisible(),true);await q.close();
 });
+const diagramNote={...first,id:'test/mermaid',title:'Mermaid 도식을 읽는 노트',asset_base:'./',content:[
+ '## Diagram examples',
+ '```mermaid\ngraph LR\n A["키"] --> B["파티션"]\n```',
+ '```mermaid\ngraph QZ\n invalid example\n```',
+ '```mermaid\nsequenceDiagram\n participant A as 리더\n participant B as 팔로워\n A->>B: 메타데이터\n```',
+ '```mermaid\n---\nconfig:\n theme: dark\n---\ngraph LR\n A --> B\n```',
+ '```js\nconst unchanged = true;\n```',
+].join('\n\n')};
+data.notes.push(diagramNote);
+
+test('Mermaid flowchart and sequence render as decoded images; invalid sources remain readable',async()=>{
+ const p=await pageFor(diagramNote.id,{mobile:true});
+ const errors=[];p.on('pageerror',error=>errors.push(error.message));
+ const figures=p.locator('#note-body .mermaid-diagram img');
+ await figures.nth(1).waitFor({timeout:18000});
+ await p.locator('.mermaid-fallback').nth(1).waitFor();
+ assert.equal(await figures.count(),2);
+ assert.ok(await figures.evaluateAll(imgs=>imgs.every(img=>img.src.startsWith('blob:')&&img.complete&&img.naturalWidth>50&&img.naturalHeight>40)));
+ assert.equal(await p.locator('#note-body svg').count(),0);
+ assert.equal(await p.locator('#note-body code.language-mermaid').count(),2);
+ assert.match(await p.locator('#note-body code.language-mermaid').first().textContent(),/invalid example/);
+ assert.match(await p.locator('#note-body code.language-mermaid').last().textContent(),/theme: dark/);
+ assert.equal((await p.locator('code.language-js').textContent()).trim(),'const unchanged = true;');
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ const sequence=figures.nth(1).locator('..');
+ await sequence.focus();
+ assert.equal(await sequence.evaluate(n=>n===document.activeElement),true);
+ assert.equal(await p.locator('.mermaid-worker').count(),0);
+ assert.deepEqual(errors,[]);
+ await p.close();
+});
+
+test('ordinary Markdown never requests the Mermaid worker or bundle',async()=>{
+ const p=await browser.newPage(), mermaidRequests=[];
+ p.on('request',request=>{if(request.url().includes('mermaid-')) mermaidRequests.push(request.url());});
+ await p.route('**/data.json*',route=>route.fulfill({json:data}));
+ await p.context().route('**/content/**',contentRoute);
+ await p.goto(`${base}/reader.html?note=${encodeURIComponent(first.id)}`);
+ await p.locator('#note-article:not([hidden])').waitFor();
+ assert.deepEqual(mermaidRequests,[]);
+ assert.equal(await p.locator('.mermaid-worker').count(),0);
+ await p.close();
+});
+
+test('missing Mermaid bundle does not hide the note or its original code',async()=>{
+ const p=await browser.newPage();
+ await p.route('**/data.json*',route=>route.fulfill({json:data}));
+ await p.route('**/vendor/mermaid-*.min.js',route=>route.fulfill({status:404,body:'unavailable'}));
+ await p.goto(`${base}/reader.html?note=${encodeURIComponent(diagramNote.id)}`);
+ await p.locator('.mermaid-fallback').nth(3).waitFor({timeout:18000});
+ assert.equal(await p.locator('#note-article').isVisible(),true);
+ assert.equal(await p.locator('code.language-mermaid').count(),4);
+ assert.equal(await p.locator('.mermaid-diagram').count(),0);
+ await p.close();
+});
+
 test('dashboard and graph internal links stay in the current tab',async()=>{
  const p=await pageFor(first.id);await p.goto(`${base}/index.html`);await p.locator('#feed h3 a').first().waitFor();assert.equal(await p.locator('#feed h3 a').first().getAttribute('target'),null);
  await p.locator('.node--note').first().focus();await p.keyboard.press('Enter');await p.locator('.graph__pop:not([hidden])').waitFor();assert.equal(await p.locator('.graph__pop-link').getAttribute('target'),null);await p.close();

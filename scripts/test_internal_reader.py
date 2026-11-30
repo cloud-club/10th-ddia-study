@@ -144,6 +144,19 @@ class ReaderTests(unittest.TestCase):
         (private / 'alias.png').symlink_to(target)
         self.assertTrue(any('symlink' in error.lower() for error in validate.validate_notes(self.root)))
 
+    def stage_test_mermaid_assets(self, dashboard):
+        source = Path(__file__).resolve().parents[1] / 'dashboard'
+        frame = (source / 'mermaid-frame.html').read_text(encoding='utf-8')
+        (dashboard / 'mermaid-frame.html').write_text(frame, encoding='utf-8')
+        (dashboard / 'mermaid-frame.js').touch()
+        vendor = dashboard / 'vendor'
+        vendor.mkdir(exist_ok=True)
+        (vendor / 'MERMAID-LICENSE').touch()
+        bundle = next(value for value in frame.split('"') if value.startswith('./vendor/mermaid-'))
+        bundle_path = dashboard / bundle
+        bundle_path.touch()
+        return bundle_path
+
     def test_verifier_rejects_missing_emitted_markdown_assets(self):
         for markup in ['![asset]({})', '[asset]({})', '<img src="{}">',
                        '[asset][ref]\n\n[ref]: {}', '![ref][]\n\n[ref]: {}',
@@ -156,6 +169,7 @@ class ReaderTests(unittest.TestCase):
                 dashboard = self.root / 'dashboard'
                 for name in ['index.html', 'reader.html']:
                     (dashboard / name).write_text('<p>Reader</p>')
+                self.stage_test_mermaid_assets(dashboard)
                 old_root, old_dashboard = verify.ROOT, verify.DASHBOARD
                 verify.ROOT, verify.DASHBOARD = self.root, dashboard
                 try:
@@ -179,7 +193,12 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'Missing asset'):
             verify.main()
         (dashboard / 'reader.js').write_text('')
+        bundle = self.stage_test_mermaid_assets(dashboard)
         verify.main()
+        bundle.unlink()
+        with self.assertRaisesRegex(AssertionError, 'Missing asset: .*mermaid-'):
+            verify.main()
+        bundle.touch()
         (dashboard / 'content/members/alice/notes/한 글/one.md').unlink()
         with self.assertRaises(AssertionError):
             verify.main()

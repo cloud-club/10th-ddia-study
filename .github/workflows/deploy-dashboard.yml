@@ -26,12 +26,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install locked dependencies and stage reader assets
+        run: |
+          npm ci --include=dev
+          npm run build:reader-assets
       - name: Test and validate notes
         run: |
           python3 -m unittest discover -s scripts -p 'test_*.py' -v
           python3 scripts/validate_study.py
           node --test dashboard/*.test.js tests/*.test.cjs
           node --check dashboard/reader.js
+          node --check dashboard/mermaid-frame.js
           node --check dashboard/app.js
           node --check dashboard/graph.js
           node --check dashboard/dashboard-model.js
@@ -44,7 +49,6 @@ jobs:
         run: python3 scripts/verify_dashboard.py
       - name: Browser regression tests
         run: |
-          npm ci --include=dev
           npx playwright install --with-deps chromium
           npm run test:browser
       - name: Upload dashboard artifact

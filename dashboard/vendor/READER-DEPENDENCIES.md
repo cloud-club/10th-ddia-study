@@ -21,6 +21,10 @@ cd37898f9782adf54820c413191b5691803f0f137c799d6edcfd38523b4c2c31  purify-3.4.17.
 
 To update, download an explicitly pinned release, copy the published browser bundle and license, update reader HTML references and tests, record the new hash here, then run both reader test commands.
 
+## Mermaid.js
+
+`npm run build:reader-assets` copies the standalone browser bundle and MIT license from the exact `mermaid` version in the npm lockfile into the Pages artifact. No external CDN is used; only notes containing a `mermaid` fence load it. The reader renders the fences in an opaque-origin, script-only iframe under a restrictive CSP, then displays the results as SVG images (not inline SVG). Invalid diagrams and per-diagram configuration (frontmatter or init directives) fall back to their source blocks. Interactive Mermaid links are not enabled.
+
 ## Reader verification
 
 Pure tests require only Node:
@@ -29,14 +33,15 @@ Pure tests require only Node:
 node --test dashboard/*.test.js
 ```
 
-Browser tests use Playwright installed outside the repository. Replace `/path/to/qa` with a scratch directory:
+Browser tests use the lockfile-pinned Playwright and Mermaid packages:
 
 ```sh
-npm install --prefix /path/to/qa --no-audit --no-fund playwright@1.64.1
-/path/to/qa/node_modules/.bin/playwright install chromium
-NODE_PATH=/path/to/qa/node_modules node --test dashboard/reader.browser.cjs
+npm ci --include=dev
+npm run build:reader-assets
+npx playwright install chromium
+npm run test:browser
 ```
 
 The browser suite starts and stops its own loopback HTTP server. Test notes and assets are in-memory HTTP responses, never member files or modifications to `data.json`.
 
-HTML documents are sanitized and displayed in an opaque-origin `sandbox=""` iframe with scripts, forms, objects, subframes, and network APIs blocked by CSP. Original CSS and image/font loading remain available. Non-fragment navigation inside the iframe is removed; its safe document links are exposed below the iframe in the parent reader, where indexed notes route internally. Script-dependent diagrams or presentation controls are intentionally inactive. The original source remains available through the GitHub link.
+The opaque-origin sandbox is for Mermaid rendering only. Trusted HTML notes still load the exported original in the existing same-origin iframe, independently from Markdown sanitization.
