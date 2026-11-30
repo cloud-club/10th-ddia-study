@@ -11,4 +11,5 @@
 
 ## 실습 랩
 
+- [실습 서버 SSH 접속 안내 — 공개 키 등록(GitHub 또는 DM)과 접속 설정](lab/00-ssh-access.md)
 - [1차 핸드오프 — k8s 3노드 클러스터 구성과 Pod·Deployment 체험](lab/01-k8s-cluster-handoff.md)
