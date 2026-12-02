@@ -13,10 +13,6 @@ summary: 같은 파티션 리더 변경을 따라가며 ZooKeeper의 상태 저�
 
 # Kafka는 왜 ZooKeeper를 KRaft로 바꿨을까?
 
-발표: 웅비 · 범위: DDIA 1판 6장 Request Routing에서 이어지는 별도 발표
-
-[Mermaid 도식 모음 PNG 열기](assets/ch06-kafka-kraft/mermaid-overview.png) · Mermaid를 지원하지 않는 뷰어용
-
 > Kafka가 바꾼 것은 메시지의 저장 위치가 아니라, **파티션 배치와 리더 변경을 누가 확정하고 어떤 방식으로 공유하느냐**다.
 
 ## 1. 책의 문장은 당시 Kafka에 대한 설명이다
