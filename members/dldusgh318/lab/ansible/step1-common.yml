@@ -1,0 +1,129 @@
+# 01-k8s-cluster-handoff.md 1단계 (VM 공통 준비)를 3대에 똑같이 적용한다.
+# 여러 번 돌려도 결과가 같다 (/etc/hosts 줄이 중복되지 않음).
+- name: 1단계 · VM 공통 준비
+  hosts: k8s
+  vars:
+    k8s_minor: v1.37
+    api_vip: 192.168.0.10
+  tasks:
+    - name: 1-1 호스트 이름
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: 1-1 /etc/hosts 노드 이름
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ hostvars[item].private_ip }} {{ item }}"
+        regexp: '\s{{ item }}$'
+      loop: "{{ groups['k8s'] }}"
+
+    - name: 1-1 /etc/hosts API 주소
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ api_vip }} k8s-api.lab"
+        regexp: '\sk8s-api\.lab$'
+
+    - name: 1-2 ufw 상태 (확인만)
+      ansible.builtin.command: ufw status
+      register: ufw
+      changed_when: false
+      failed_when: "'inactive' not in ufw.stdout"
+
+    - name: 1-3 스왑 끄기
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+
+    - name: 1-3 fstab 스왑 주석 처리
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^([^#].*\sswap\s.*)$'
+        replace: '# \1'
+
+    - name: 1-3 커널 모듈 설정 파일
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/k8s.conf
+        content: |
+          overlay
+          br_netfilter
+
+    - name: 1-3 커널 모듈 로드
+      community.general.modprobe:
+        name: "{{ item }}"
+      loop: [overlay, br_netfilter]
+
+    - name: 1-3 sysctl
+      ansible.posix.sysctl:
+        name: "{{ item }}"
+        value: "1"
+        sysctl_file: /etc/sysctl.d/k8s.conf
+        reload: true
+      loop:
+        - net.bridge.bridge-nf-call-iptables
+        - net.bridge.bridge-nf-call-ip6tables
+        - net.ipv4.ip_forward
+
+    - name: 1-4, 1-5, 1-7 패키지
+      ansible.builtin.apt:
+        name: [chrony, containerd, netcat-openbsd, apt-transport-https, ca-certificates, curl, gpg]
+        update_cache: true
+
+    - name: 1-5 containerd 기본 설정 만들기 (없을 때만)
+      ansible.builtin.shell: mkdir -p /etc/containerd && containerd config default > /etc/containerd/config.toml
+      args:
+        creates: /etc/containerd/config.toml
+
+    - name: 1-5 SystemdCgroup = true
+      ansible.builtin.replace:
+        path: /etc/containerd/config.toml
+        regexp: 'SystemdCgroup = false'
+        replace: 'SystemdCgroup = true'
+      register: cgroup
+
+    - name: 1-5 containerd 재시작
+      ansible.builtin.systemd:
+        name: containerd
+        state: "{{ 'restarted' if cgroup.changed else 'started' }}"
+        enabled: true
+
+    - name: 1-6 쿠버네티스 apt 키
+      ansible.builtin.shell: |
+        mkdir -p -m 755 /etc/apt/keyrings
+        curl -fsSL https://pkgs.k8s.io/core:/stable:/{{ k8s_minor }}/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+      args:
+        creates: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+
+    - name: 1-6 쿠버네티스 apt 저장소
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/kubernetes.list
+        content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/{{ k8s_minor }}/deb/ /\n"
+
+    - name: 1-6 kubelet · kubeadm · kubectl
+      ansible.builtin.apt:
+        name: [kubelet, kubeadm, kubectl]
+        update_cache: true
+
+    - name: 1-6 버전 고정 (hold)
+      ansible.builtin.dpkg_selections:
+        name: "{{ item }}"
+        selection: hold
+      loop: [kubelet, kubeadm, kubectl]
+
+    - name: 1-6 kubelet 켜기
+      ansible.builtin.systemd:
+        name: kubelet
+        enabled: true
+
+    - name: 확인 · 버전과 설정
+      ansible.builtin.shell: |
+        echo "kubeadm $(kubeadm version -o short)"
+        sysctl -n net.ipv4.ip_forward | sed 's/^/ip_forward=/'
+        grep -c 'SystemdCgroup = true' /etc/containerd/config.toml | sed 's/^/SystemdCgroup_true_lines=/'
+        swapon --show | wc -l | sed 's/^/swap_lines=/'
+        nc -zv -w 3 k8s-api.lab 6443 2>&1 | tail -1
+      register: check
+      changed_when: false
+      check_mode: false
+
+    - name: 확인 결과
+      ansible.builtin.debug:
+        var: check.stdout_lines
