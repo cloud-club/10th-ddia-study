@@ -40,12 +40,12 @@
 | 클라우드 | 가비아 클라우드 Gen2 | 신규 가입은 Gen2만 가능 |
 | OS | Ubuntu 24.04 LTS | 가비아 이미지, 무료 |
 | 서버 사양 | Standard 2vCore · 8GB, 루트 SSD 50GB | 2차의 Postgres · Elasticsearch까지 사양 변경 없이 올리려고 8GB |
-| 로그인 | `root` + SSH 키 페어 | 가비아 리눅스 서버의 관리자 계정은 `root` |
-| VPC | `10.10.0.0/16` | |
-| 서브넷 | `10.10.0.0/24` (퍼블릭) | 첫 3개와 마지막 IP는 가비아가 예약 |
-| 노드 사설 IP | node1 `10.10.0.11` · node2 `10.10.0.12` · node3 `10.10.0.13` | 서버를 한 대씩 만들어야 IP를 지정할 수 있음 |
+| 로그인 | `root` + SSH 키 | 가비아 Ubuntu 이미지의 기본 계정은 `ubuntu`라서, sese2204가 `root` 키 로그인을 켜 둠(0-4) |
+| VPC | `Default-VPC` `192.168.0.0/16` | 프로젝트에 기본으로 있던 VPC를 그대로 씀 |
+| 서브넷 | `Default-Subnet` `192.168.0.0/24` (퍼블릭) | 첫 3개와 마지막 IP는 가비아가 예약 |
+| 노드 사설 IP | node1 `192.168.0.11` · node2 `192.168.0.12` · node3 `192.168.0.13` | 서버를 한 대씩 만들어야 IP를 지정할 수 있음 |
 | 공인 IP | node1, node2에만 (2개) | SSH 입구. node3은 node1을 거쳐 접속. node1이 꺼져도 node2로 들어감 |
-| 로드밸런서 사설 IP (VIP) | `10.10.0.10` | API 서버 앞에 둠 |
+| 로드밸런서 사설 IP (VIP) | `192.168.0.10` | API 서버 앞에 둠 |
 | API 주소 | `k8s-api.lab:6443` → 로드밸런서 | 이름이라서 나중에 바꾸기 쉬움 |
 | Pod IP 대역 | `10.244.0.0/16` | VPC 대역과 겹치면 안 됨 |
 | 버전 | 쿠버네티스 · Cilium 최신 안정판 | `versions.env`에 고정 |
@@ -57,11 +57,11 @@
 ```text
  로컬 노트북 ── kubectl ──(SSH 터널, 아무 노드나)──┐
       │                                              ▼
-      └── ssh(22) ──▶ node1·node2 공인 IP   가비아 로드밸런서 10.10.0.10:6443  (내부용, 공인 IP 없음)
+      └── ssh(22) ──▶ node1·node2 공인 IP   가비아 로드밸런서 192.168.0.10:6443  (내부용, 공인 IP 없음)
                                                      │ TCP, 살아 있는 노드로만 전달
                        ┌─────────────────────────────┼─────────────────────────────┐
                        ▼                             ▼                             ▼
- ┌──────── node1 10.10.0.11 ┐ ┌──────── node2 10.10.0.12 ┐ ┌──────── node3 10.10.0.13 ┐
+ ┌──────── node1 192.168.0.11 ┐ ┌──────── node2 192.168.0.12 ┐ ┌──────── node3 192.168.0.13 ┐
  │ control-plane            │ │ control-plane            │ │ control-plane            │
  │  apiserver · etcd        │ │  apiserver · etcd        │ │  apiserver · etcd        │
  │  scheduler · controller  │ │  scheduler · controller  │ │  scheduler · controller  │
@@ -131,7 +131,7 @@
         HostName <node2 공인 IP>
         User root
     Host node3
-        HostName 10.10.0.13
+        HostName 192.168.0.13
         User root
         ProxyJump node1
     ```
@@ -150,13 +150,16 @@
 
 `[컴퓨팅] > [SSH 키 페어] > SSH 키 페어 생성`
 
-- 노트북에 이미 키가 있으면 `기존에 보유한 키 페어 등록`으로 공개 키(`~/.ssh/id_ed25519.pub` 등)를 올리는 게 편합니다.
-- 새로 만들면 개인 키 파일을 **한 번만** 내려받을 수 있습니다. 잃어버리면 복구할 수 없습니다.
+- 만든 키 페어: `ddia-lab` (sese2204 노트북의 `~/.ssh/ddia_lab_rsa`, 2026-11-30)
+- `기존에 보유한 키 페어 등록`은 **RSA 공개 키(`ssh-rsa`)만** 받습니다. ed25519 키를 넣으면 생성하기 버튼이 아무 반응 없이 멈춥니다. `ssh-keygen -t rsa -b 3072 -f ~/.ssh/ddia_lab_rsa`로 따로 만들어 올렸습니다.
+- 이 키는 서버 생성 때 `ubuntu` 계정에 들어가는 키입니다. 스터디원 키는 서버를 만든 뒤 `authorized_keys`에 넣으므로 ed25519도 됩니다.
 
 ### 0-2. VPC와 서브넷
 
-1. `[네트워크] > [VPC] > VPC 생성`: IP 주소 범위 `10.10.0.0/16`
-2. `[네트워크] > [서브넷] > 서브넷 생성`: IP 주소 범위 `10.10.0.0/24`
+프로젝트에 처음부터 있던 `Default-VPC`(`192.168.0.0/16`)와 `Default-Subnet`(`192.168.0.0/24`, 퍼블릭, 외부망 연결됨)을 그대로 씁니다. 새로 만들 때는 아래 순서입니다.
+
+1. `[네트워크] > [VPC] > VPC 생성`
+2. `[네트워크] > [서브넷] > 서브넷 생성`
 3. 서브넷이 **퍼블릭**(라우터에 외부망이 연결된 상태)인지 확인합니다. 프라이빗이면 서버에 공인 IP를 붙일 수 없습니다. 연결 방법은 [라우팅 테이블 · 외부망 연결 매뉴얼](https://customer.gabia.com/manual/cloud/26281/26286)을 보세요.
 
 ### 0-3. 보안 그룹
@@ -166,9 +169,9 @@
 | 방향 | 프로토콜 | 포트 | IP/CIDR | 이유 |
 |---|---|---|---|---|
 | 인바운드 | TCP | 22 | 0.0.0.0/0 | SSH. 스터디원마다 IP가 바뀌어 IP로 막지 않고, 키 로그인만 허용해 막음(0-4) |
-| 인바운드 | TCP | 1-65535 | 10.10.0.0/24 | 노드 · 로드밸런서 간 통신 |
-| 인바운드 | UDP | 1-65535 | 10.10.0.0/24 | Cilium 노드 간 터널(8472) 등 |
-| 인바운드 | ICMP | 전체 | 10.10.0.0/24 | Cilium 상태 확인, `ping` |
+| 인바운드 | TCP | 1-65535 | 192.168.0.0/24 | 노드 · 로드밸런서 간 통신 |
+| 인바운드 | UDP | 1-65535 | 192.168.0.0/24 | Cilium 노드 간 터널(8472) 등 |
+| 인바운드 | ICMP | 전체 | 192.168.0.0/24 | Cilium 상태 확인, `ping` |
 | 아웃바운드 | 전체 | 전체 | 0.0.0.0/0 | 패키지 · 컨테이너 이미지 받기 |
 
 - API 포트(6443)는 인터넷에 열지 않습니다. 노트북은 SSH 터널로 접속합니다(6-3단계).
@@ -196,10 +199,21 @@
 | 루트 스토리지 | 50GB (만든 뒤에는 바꿀 수 없음) |
 | 데이터 스토리지 | 사용 안 함 |
 | 로그인 방식 | SSH 키 페어로 접속 → 0-1에서 만든 키 |
-| 네트워크 | 서브넷 `10.10.0.0/24`, 사설 IP `10.10.0.11` (두 번째 `.12`, 세 번째 `.13`), 공인 IP는 node1 · node2만 `공인 IP 생성하기`, node3은 연결하지 않음, 보안 그룹 `k8s-lab` |
+| 네트워크 | 서브넷 `192.168.0.0/24`, 사설 IP `192.168.0.11` (두 번째 `.12`, 세 번째 `.13`), 공인 IP는 node1 · node2만 `공인 IP 생성하기`, node3은 연결하지 않음, 보안 그룹 `k8s-lab` |
 | 이름 | `node1`, `node2`, `node3` |
 
-스터디원들의 SSH 공개 키를 세 서버의 `/root/.ssh/authorized_keys`에 한 줄씩 추가하고, 비밀번호 로그인이 꺼져 있는지 확인합니다. 22번을 전체에 열었으므로 키 로그인만 허용해야 합니다.
+가비아 Ubuntu 이미지는 `ubuntu` 계정으로만 로그인되고, `root`로 들어가면 "Please login as the user ubuntu" 를 내고 끊습니다. 이 문서는 `root` 기준이라 서버를 만든 뒤 세 대 모두에서 아래를 해 두었습니다(2026-11-30).
+
+```bash
+# ubuntu 로 접속해서
+sudo install -d -m 700 /root/.ssh
+sudo cp /home/ubuntu/.ssh/authorized_keys /root/.ssh/authorized_keys   # root 키 로그인 허용
+printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' \
+  | sudo tee /etc/ssh/sshd_config.d/10-ddia-lab.conf
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+스터디원들의 SSH 공개 키는 세 서버의 `/root/.ssh/authorized_keys`에 한 줄씩 추가합니다. 22번을 전체에 열었으므로 키 로그인만 허용해야 합니다. 확인은 아래로 합니다.
 
 ```bash
 sshd -T | grep -E '^(passwordauthentication|permitrootlogin)'
@@ -213,9 +227,10 @@ sshd -T | grep -E '^(passwordauthentication|permitrootlogin)'
 
 | 설정 | 값 |
 |---|---|
-| 서브넷 | `10.10.0.0/24` |
-| 사설 IP | `10.10.0.10` (로드밸런서는 이 VIP 말고도 서버 통신용 사설 IP 2개를 더 가져감) |
+| 서브넷 | `192.168.0.0/24` |
+| 사설 IP | `192.168.0.10` (로드밸런서는 이 VIP 말고도 서버 통신용 사설 IP 2개를 더 가져감) |
 | 리스너 프로토콜 · 포트 | **TCP 6443** (HTTP/HTTPS가 아님. API 서버가 TLS를 직접 처리) |
+| 타임아웃 | 300초 (콘솔 최대값. 1~300만 받음) |
 | 밸런스 모드 | Round Robin |
 | 연결 서버 | node1, node2, node3 의 6443 포트 |
 | 상태 모니터링 | TCP 6443 |
@@ -234,10 +249,10 @@ sshd -T | grep -E '^(passwordauthentication|permitrootlogin)'
 hostnamectl set-hostname node1   # node2, node3은 각자 이름으로
 
 cat <<'EOF' >> /etc/hosts
-10.10.0.11 node1
-10.10.0.12 node2
-10.10.0.13 node3
-10.10.0.10 k8s-api.lab
+192.168.0.11 node1
+192.168.0.12 node2
+192.168.0.13 node3
+192.168.0.10 k8s-api.lab
 EOF
 ```
 
@@ -332,11 +347,11 @@ systemctl enable kubelet
 ```bash
 apt-get install -y netcat-openbsd
 nc -zv node2 22             # succeeded → 노드 간 길은 열림
-nc -zv -w 3 k8s-api.lab 6443   # Connection refused → 정상 (로드밸런서까지는 닿음)
+nc -zv -w 3 k8s-api.lab 6443   # succeeded 또는 refused → 정상 (로드밸런서까지는 닿음)
                                # 시간 초과(timed out) → 로드밸런서 또는 보안 그룹 문제
 ```
 
-두 번째 명령은 [kubeadm 공식 문서](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/)가 권하는 확인법입니다. 아직 API 서버가 없으니 거부(refused)가 나와야 맞습니다.
+두 번째 명령은 [kubeadm 공식 문서](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/)가 권하는 확인법입니다. 가비아 로드밸런서는 API 서버가 없어도 연결을 먼저 받아 주므로 `succeeded`가 나옵니다(2026-11-30 실측). `refused`도 정상이고, **시간 초과(timed out)만 문제**입니다.
 
 ## 2단계 · 첫 control-plane 만들기 (node1에서만)
 
@@ -344,7 +359,7 @@ nc -zv -w 3 k8s-api.lab 6443   # Connection refused → 정상 (로드밸런서�
 kubeadm init \
   --control-plane-endpoint "k8s-api.lab:6443" \
   --upload-certs \
-  --apiserver-advertise-address 10.10.0.11 \
+  --apiserver-advertise-address 192.168.0.11 \
   --pod-network-cidr 10.244.0.0/16
 ```
 
@@ -353,7 +368,7 @@ kubeadm init \
 | `--control-plane-endpoint` | 클러스터 API의 공식 주소. 로드밸런서를 가리키는 이름 |
 | `--upload-certs` | node2·3이 관리 역할로 합류할 때 쓸 인증서를 클러스터에 잠깐 올려 둠 |
 | `--apiserver-advertise-address` | 이 노드의 사설 IP |
-| `--pod-network-cidr` | Pod에 줄 IP 대역. **VPC 대역(10.10.0.0/16)과 겹치면 안 됨** |
+| `--pod-network-cidr` | Pod에 줄 IP 대역. **VPC 대역(192.168.0.0/16)과 겹치면 안 됨** |
 
 진행 중에 로드밸런서 상태 모니터링이 node1을 정상으로 바꾸고, 그때부터 `k8s-api.lab`으로 API에 닿습니다. 몇 분 걸릴 수 있습니다.
 
@@ -401,9 +416,9 @@ kubectl get nodes       # node1 → Ready
 kubeadm join k8s-api.lab:6443 --token <...> \
   --discovery-token-ca-cert-hash sha256:<...> \
   --control-plane --certificate-key <...> \
-  --apiserver-advertise-address 10.10.0.12
+  --apiserver-advertise-address 192.168.0.12
 
-# node3에서는 마지막 값을 10.10.0.13으로
+# node3에서는 마지막 값을 192.168.0.13으로
 ```
 
 node1에서 확인합니다.
@@ -457,8 +472,8 @@ chmod 600 ~/.kube/ddia-lab.conf
 # 3) 노트북에서 k8s-api.lab을 내 컴퓨터(터널 입구)로 매핑
 echo "127.0.0.1 k8s-api.lab" | sudo tee -a /etc/hosts
 
-# 4) 터널 열기: 노트북 6443 → node 경유 → 로드밸런서 10.10.0.10:6443 (이 터미널은 켜 둠)
-ssh -N -L 6443:10.10.0.10:6443 root@<node1 공인 IP>
+# 4) 터널 열기: 노트북 6443 → node 경유 → 로드밸런서 192.168.0.10:6443 (이 터미널은 켜 둠)
+ssh -N -L 6443:192.168.0.10:6443 root@<node1 공인 IP>
 
 # 5) 다른 터미널에서
 export KUBECONFIG=~/.kube/ddia-lab.conf
@@ -637,6 +652,8 @@ kubectl delete service web
 | 노트북 kubectl에서 `x509` 오류 | IP로 접속함 | 6단계처럼 `k8s-api.lab` 이름으로 접속 |
 | 노트북 kubectl이 `connection refused` | SSH 터널이 꺼짐, 경유 노드가 꺼짐 | 6단계 4)의 터널을 살아 있는 노드로 다시 열기 |
 | `ssh node1` 접속 거부 (`Permission denied (publickey)`) | 내 공개 키가 `authorized_keys`에 없음, 다른 키로 접속함 | `ssh -i ~/.ssh/<키> node1`로 키를 지정해 보고, 그래도 안 되면 공개 키를 sese2204에게 다시 보냄 |
+| `kubectl get pods -w`처럼 지켜보는 명령이 5분쯤 지나 끊김 | 로드밸런서 타임아웃이 300초(콘솔 최대값)라 조용한 연결을 끊음 | 고장 아님. 명령을 다시 실행 |
+| `ssh root@...` 가 `Please login as the user "ubuntu"` 로 끊김 | 새로 만든 서버에 root 키 로그인을 아직 안 켬 | sese2204에게 0-4의 root 로그인 설정 요청 |
 | `ImagePullBackOff` | 이미지 이름·태그 오류 | `kubectl describe pod`의 Events에서 받으려던 이미지 확인 |
 
 그래도 안 되면 `kubectl describe <대상>`의 **Events**와 `journalctl -u kubelet -n 100`을 붙여서 물어보세요. 문제는 대부분 여기에 적혀 있습니다.
@@ -674,7 +691,7 @@ sese2204가 콘솔에서 할 일 (요금이 나가는 것부터):
 - [ ] 루트 스토리지 삭제 (서버와 함께 지워지지 않았다면 `[스토리지] > [블록 스토리지]`에서 확인)
 - [ ] 공인 IP 2개 삭제 (서버 삭제 후에도 보유 IP로 남아 요금이 나갈 수 있음, `[네트워크] > [공인 IP]`에서 확인)
 - [ ] 로드밸런서 `k8s-api` 삭제
-- [ ] 보안 그룹 · 서브넷 · VPC 삭제 (무료지만 다음 차수에 새로 만들 때 헷갈리지 않게)
+- [ ] 보안 그룹 `k8s-lab` · SSH 키 페어 `ddia-lab` 삭제 (무료지만 다음 차수에 헷갈리지 않게. Default-VPC · Default-Subnet은 원래 있던 것이라 남김)
 - [ ] 다음 날 청구 내역에서 시간 요금이 더 쌓이지 않는지 확인
 
 다음 차수에 다시 할 때는 0단계부터 이 문서를 그대로 따르면 됩니다. 처음 하는 사람 기준 반나절이면 1~4단계까지 다시 올라옵니다.

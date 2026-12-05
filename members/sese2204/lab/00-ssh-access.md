@@ -100,9 +100,9 @@ for h in node1 node2 node3; do ssh $h "echo '$KEY' >> /root/.ssh/authorized_keys
 
 빼야 할 때는 세 노드의 `/root/.ssh/authorized_keys`에서 그 사람의 줄을 지웁니다.
 
-| 스터디원 | 등록 방법 | 상태 (2026-11-30) |
+| 스터디원 | 등록 방법 | 상태 (2026-12-06) |
 |---|---|---|
 | kdyann | GitHub | 등록함 |
-| dldusgh318 | | 대기 |
+| dldusgh318 | GitHub | 등록함 |
 | GoGangH | | 대기 |
 | kungbi | | 대기 |
