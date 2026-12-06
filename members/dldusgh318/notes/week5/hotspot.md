@@ -51,7 +51,11 @@ tags: [partitioning, hot-key, hot-partition, skew, write-sharding, load-based-sp
 
 Spanner의 `HOT_ROW`, CockroachDB의 `popular key`는 DB가 "쪼개 봤는데 키 하나라서 못 푼다"고 알려 주는 신호다. 4절 자동 보정의 한계와 이어진다.
 
-실무 주의: 운영 중인 캐시의 eviction 정책을 탐지 때문에 LFU로 바꾸면 캐시 동작도 바뀐다. 처음부터 LFU로 쓰거나 스테이징에서 재현해 보는 편이 안전하다("스테이징에서 재현"은 내 해석).
+실무 주의: Redis로 핫 키를 찾으려면 LFU가 필요한 건 맞다. 문제는 `maxmemory-policy`의 본업이 **메모리가 찼을 때 지울 키를 정하는 것**이라는 점이다. LRU로 운영 중인 캐시를 탐지 때문에 LFU로 바꾸면 지워지는 키도 바뀐다. 예를 들어 LRU라면 1시간 안 쓴 키를 지웠을 텐데, LFU는 방금 들어와 사용 횟수가 낮은 키(막 뜨기 시작한 핫 키일 수도 있다)를 지운다. 그 키의 다음 요청은 캐시 미스로 DB에 간다.
+
+- 처음부터 LFU로 운영 중이면 그냥 `--hotkeys`를 쓴다.
+- LRU라면 운영 설정은 두고, 스테이징에서 재현하거나(내 해석) 앱에서 키별 요청 수를 센다(일반적인 방법, 공식 문서로 확인하지 않음).
+- 근거: [Redis observability guidance](https://redis.io/docs/latest/operate/rs/monitoring/observability/)(메모리 여유 확인 → LFU 켜기 → hotkeys 순서), [Key eviction](https://redis.io/docs/latest/develop/reference/eviction/)(정책이 지울 키를 정함).
 
 ### 3. 찾았다면 어떻게 푸나
 
@@ -83,6 +87,8 @@ Spanner의 `HOT_ROW`, CockroachDB의 `popular key`는 DB가 "쪼개 봤는데 �
 | warming | 읽기·쓰기(시작 시점) | 예고된 폭주를 처음부터 감당 | 미리 알아야 함, 비용 |
 
 ### 4. 책에서 말한 "미래"는 왔나: 자동 보정
+
+리마인드: 책 205쪽은 지금 대부분의 데이터 시스템이 심하게 쏠린 워크로드를 자동으로 보정하지 못해서 쏠림을 줄이는 일은 애플리케이션 책임이라고 하고, 미래에는 시스템이 자동으로 감지하고 보정할 수 있을지도 모른다고 덧붙인다. 즉 책이 말한 "없는 기술"은 **DB가 스스로 핫스팟을 감지해서 부하를 나눠 주는 기능**이다. 이 절은 그 기능이 지금 어디까지 생겼는지 본다.
 
 | 시스템 | 기능 | 동작 | 공식 문서가 밝힌 한계 |
 | --- | --- | --- | --- |
