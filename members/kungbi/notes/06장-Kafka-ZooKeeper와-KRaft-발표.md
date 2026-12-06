@@ -46,18 +46,11 @@ ZooKeeper에는 Kafka가 Active Controller의 ID를 적는 `/controller`라는 �
 3. **Kafka Active Controller가 브로커들에 따로 알린다.** B에는 `LeaderAndIsr`로 리더 역할을 시작하라고 알리고, 살아 있는 브로커들에는 `UpdateMetadata`로 새 리더 정보를 전달한다. **ZooKeeper에 기록을 확정하는 일과 브로커에 알리는 일은 별개**다.
 
 ```mermaid
-sequenceDiagram
-    participant Z as ZooKeeper
-    participant C as Kafka Controller
-    participant B as Broker B
-    participant O as 다른 브로커
-    Note over C,B: orders-0의 기존 리더 A 장애
-    Z-->>C: 브로커 등록 상태 변경 통지
-    Note over C,B: 컨트롤러가 B를 리더로 결정
-    C->>Z: orders-0의 리더 B를 기록 요청
-    Z-->>C: ZooKeeper 과반수에 기록 확인 · 쓰기 성공
-    C->>B: 리더 변경 통지
-    C->>O: 새 메타데이터 통지
+graph TD
+    CTRL["Controller<br/>B를 새 리더로 선택"]
+    ZK["ZooKeeper<br/>Zab으로 쓰기 확정"]
+    BROKERS["Controller<br/>Broker에 변경 통지"]
+    CTRL --> ZK --> BROKERS
 ```
 
 ### 왜 이 방식을 바꿨을까?
@@ -90,38 +83,28 @@ sequenceDiagram
 5. **Active Controller가 죽으면 다시 선출한다.** `C1`이 멈춰도 `C2`와 `C3`가 서로 통신하고 선출 조건을 충족하면 새 Active Controller가 **이미 확정된 `42번`을 유지한 채** 이어받는다. 반대로 컨트롤러가 한 대만 남으면 새 메타데이터 변경을 확정할 수 없다.
 
 ```mermaid
-sequenceDiagram
-    participant C1 as C1 컨트롤러 리더
-    participant C2 as C2 컨트롤러
-    participant C3 as C3 컨트롤러
-    participant C as 브로커 C
-    Note over C1,C3: C1이 이미 과반 표로 선출됨
-    Note over C1,C: 브로커 A 장애 · 브로커 C는 잠시 연결 끊김
-    C1->>C1: 42번 추가 · orders-0 리더를 B로 변경
-    C2->>C1: 42번부터 Fetch
-    C1-->>C2: 42번 반환 · C2에 저장
-    C2->>C1: 후속 Fetch · 43번부터 요청
-    Note over C1,C3: C1과 C2에 복제 확인 · 42번 커밋
-    C->>C1: 재연결 · 42번부터 Fetch
-    C1-->>C: 42번 전달 · C가 확정된 변경 적용
+graph TD
+    WRITE["C1: 42번 추가"]
+    COPY["C2: 42번 복제<br/>다음 Fetch는 43번부터"]
+    COMMIT["C1: 과반수 복제 확인<br/>42번 커밋"]
+    APPLY["Broker C: 42번부터 읽기"]
+    WRITE --> COPY --> COMMIT --> APPLY
 ```
 
-두 시퀀스는 같은 `orders-0` 장애 이후의 메타데이터 흐름을 보여주는 개념도다. KRaft 그림의 핵심은 **컨트롤러 과반이 변경을 확정하는 일**과 **브로커가 확정된 변경을 읽는 일**이 별개라는 점이다. 브로커가 동시에 최신이 되는 것도 아니다. 실제 Fetch와 커밋 위치 확인에 필요한 메시지는 단순화했다.
+두 도식은 같은 `orders-0` 장애 이후의 메타데이터 흐름을 보여준다. KRaft 그림의 핵심은 **컨트롤러 과반이 변경을 확정하는 일**과 **브로커가 확정된 변경을 읽는 일**이 별개라는 점이다. 브로커가 동시에 최신이 되는 것도 아니다. 실제 Fetch와 커밋 위치 확인에 필요한 메시지는 단순화했다.
 
 **두 모드 모두 메시지 본문은 Kafka 브로커의 파티션에 저장된다.** 컨트롤러의 Raft 로그에 들어가는 건 메시지가 아니라 Topic, Partition, Replica, Leader 같은 클러스터 메타데이터의 변경이다. 따라서 KRaft 도입을 “일반 토픽 메시지도 Raft로 복제한다”는 뜻으로 해석하면 안 된다.
 
 ```mermaid
 graph TD
-    EVENT{"무엇을 기록하나?"}
-    EVENT --> META["Control Plane: 리더 변경"]
-    EVENT --> MSG["Data Plane: 주문 메시지 본문"]
-    META -->|"ZooKeeper 모드"| ZK["ZooKeeper의 클러스터 상태"]
-    META -->|"KRaft 모드"| KRAFT["KRaft 메타데이터 로그"]
-    MSG -->|"두 모드 동일"| PART["Kafka 브로커의 orders-0 파티션 로그"]
+    META["리더 변경<br/>ZooKeeper 상태 또는 KRaft 로그"]
+    DATA["주문 메시지<br/>Partition Log"]
+    META --- DATA
+    linkStyle 0 stroke:transparent;
     classDef control fill:#e0ebff,stroke:#375d9d,color:#172f57;
     classDef data fill:#d2f3e7,stroke:#137354,color:#092e25;
-    class META,ZK,KRAFT control;
-    class MSG,PART data;
+    class META control;
+    class DATA data;
 ```
 
 ## 4. 무엇이 단순해지고 무엇이 남았나?
