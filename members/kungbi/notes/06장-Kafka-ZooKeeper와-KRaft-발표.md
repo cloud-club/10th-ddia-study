@@ -13,23 +13,37 @@ summary: 같은 파티션 리더 변경을 따라가며 ZooKeeper의 상태 저�
 
 # Kafka는 왜 ZooKeeper를 KRaft로 바꿨을까?
 
-발표: 웅비 · 범위: DDIA 1판 6장 Request Routing에서 이어지는 별도 발표
+> Kafka는 **브로커들이 리더 변경을 놓쳐도 다시 따라잡기 쉽게 하고, 별도 ZooKeeper 클러스터를 운영하지 않기 위해** KRaft로 바꿨다. 주문 메시지를 저장하는 방식은 이 전환의 대상이 아니다.
 
-[Mermaid 도식 모음 PNG 열기](assets/ch06-kafka-kraft/mermaid-overview.png) · Mermaid를 지원하지 않는 뷰어용
+## 1. Kafka는 주문 메시지를 어디에 저장할까?
 
-> Kafka가 바꾼 것은 메시지의 저장 위치가 아니라, **파티션 배치와 리더 변경을 누가 확정하고 어떤 방식으로 공유하느냐**다.
+주문 서비스가 주문이 들어올 때마다 메시지를 남기고, 배송 서비스가 나중에 읽는다고 하자. Kafka는 두 서비스 사이에서 이 메시지를 **저장해 두고, 다른 서비스가 자기 속도로 읽을 수 있게 하는 시스템**이다. 메시지를 쓰는 쪽이 **Producer**, 읽는 쪽이 **Consumer**, Kafka를 구성하는 서버 한 대가 **Broker**다.
 
-## 1. 책의 문장은 당시 Kafka에 대한 설명이다
+- **Topic**은 메시지를 종류별로 모으는 이름이다. 이 예에서는 주문 메시지가 `orders` Topic으로 들어간다.
+- **Partition**은 Topic 안에서 메시지를 순서대로 쌓는 로그 하나다. `orders`를 여러 Partition으로 나누면 여러 Broker에서 나눠 처리할 수 있다. 여기서는 그중 `orders-0` 하나만 본다.
+- **Replica**는 같은 Partition을 다른 Broker에도 저장한 사본이다. A와 B가 `orders-0`을 각각 저장한다고 하자. A가 **Partition Leader**라면 Producer는 A에 쓰고, B는 A의 기록을 따라가며 복제한다.
 
-DDIA는 Kafka가 파티션 할당을 추적하는 데 **ZooKeeper**를 사용한다고 설명한다. 이 대목의 질문은 “파티션 배치가 달라지면 요청을 처리할 노드가 바뀌는데, 누가 최신 정보를 알고 있는가?”다. 책의 설명은 ZooKeeper 모드에 해당하며, Kafka **4.0부터는 ZooKeeper 모드가 제거돼 KRaft만 지원**한다.
+### Partition Leader와 Active Controller는 뭐가 다를까?
 
-발표에서는 `orders-0` 파티션 하나를 따라간다. 브로커 A가 그 파티션의 **Partition Leader**, B가 동기화된 Replica라고 하자. A가 죽으면, B를 리더로 바꾸었다는 정보가 일관되게 확정되고 브로커들에 반영돼야 한다. **어느 브로커가 `orders-0`의 리더인가**가 이번에 따라갈 메타데이터다. **누가 Kafka 클러스터 전체를 관리하는 Active Controller인가**는 이와 다른 리더 선출 문제다.
+A가 멈추면 `orders-0`에 더 이상 A로 쓸 수 없다. 다른 Broker들이 새 리더를 알려면 먼저 Kafka 안에서 **누가 A 대신 이 Partition을 맡을지** 정해야 한다. 이 결정을 내리는 역할이 **Active Controller**다.
+
+**Partition Leader는 한 Partition의 메시지를 처리하고, Active Controller는 클러스터 전체의 Partition 배치와 리더 변경을 관리한다.** 예를 들어 Active Controller가 기록을 따라잡은 B를 `orders-0`의 새 리더로 정하면, `orders-0`의 리더가 B라는 정보가 바뀐다. 이 정보가 **메타데이터**다. ZooKeeper와 KRaft의 차이는 이 변경을 기록하고 브로커들에게 전달하는 과정에 있다.
 
 ## 2. ZooKeeper 모드: 외부 저장소 + Kafka 컨트롤러의 변경 통지
 
-1. **컨트롤러를 정한다.** Kafka 브로커 중 하나가 ZooKeeper를 이용해 **Active Controller**로 선출된다. ZooKeeper는 외부 메타데이터 저장소이자 컨트롤러 선출에 쓰이는 조정 서비스다.
-2. **파티션 리더를 바꾼다.** 브로커 A의 장애를 감지하면, Kafka 컨트롤러가 적격 Replica인 B를 `orders-0`의 새 리더로 정하고 바뀐 상태를 ZooKeeper에 기록한다. **ZooKeeper가 Kafka 파티션 리더를 대신 결정하는 것은 아니다.**
-3. **변경을 알린다.** 기존 설계에서는 컨트롤러가 `LeaderAndIsr`나 `UpdateMetadata` 같은 요청을 브로커로 보낸다. 외부 저장소의 상태, 컨트롤러가 메모리에 가진 상태, 브로커가 전달받은 상태를 맞춰야 한다.
+### Apache ZooKeeper는 뭐 하는 서비스일까?
+
+**Apache ZooKeeper는 여러 서버가 작은 상태 정보를 공유하고, 누가 특정 역할을 맡을지 조율할 때 쓰는 오픈소스 서비스**다. Kafka와 별개로 실행하므로 같은 컴퓨터에 띄워도 Kafka 입장에서는 외부 서비스다. Kafka는 ZooKeeper에 **어느 브로커가 Active Controller인지**, **`orders-0`의 파티션 리더가 누구인지** 같은 정보를 저장한다. 주문 메시지 본문은 ZooKeeper에 저장하지 않는다.
+
+### Active Controller는 어떻게 정할까?
+
+ZooKeeper에는 Kafka가 Active Controller의 ID를 적는 `/controller`라는 자리가 하나 있다. 기존 Controller가 멈춰 ZooKeeper 세션이 만료되면 그 등록이 자동으로 지워진다. 살아 있는 브로커들이 자기 ID로 같은 자리를 만들려고 하고, **먼저 생성에 성공한 브로커 한 대**가 새 Active Controller가 된다. 브로커끼리 투표하지 않는다. 이 선출은 `orders-0`의 파티션 리더를 바꾸는 것과 별개다.
+
+### 브로커 A가 멈추면 리더 변경은 어떻게 확정할까?
+
+1. **Kafka Active Controller가 B를 새 파티션 리더로 정한다.** A가 멈추면 Controller는 `orders-0`을 복제하던 B가 리더를 맡을 수 있는지 확인한다. B를 선택한 뒤 ZooKeeper에 `orders-0의 리더는 B`라고 써 달라고 요청한다.
+2. **ZooKeeper 서버들이 그 쓰기를 확정한다.** ZooKeeper 리더가 같은 쓰기를 다른 ZooKeeper 서버에 보낸다. 예를 들어 ZooKeeper 서버가 세 대라면, 리더를 포함해 두 대가 쓰기 기록을 저장했다는 걸 확인하면 커밋하고 Kafka Controller에 성공을 돌려준다. 이 복제 규칙이 **Zab**이다. 과반수가 동의하는 건 `orders-0의 리더는 B`라는 **쓰기 기록**이지, B가 적합한 후보인지 다시 심사하는 게 아니다.
+3. **Kafka Active Controller가 브로커들에 따로 알린다.** B에는 `LeaderAndIsr`로 리더 역할을 시작하라고 알리고, 살아 있는 브로커들에는 `UpdateMetadata`로 새 리더 정보를 전달한다. **ZooKeeper에 기록을 확정하는 일과 브로커에 알리는 일은 별개**다.
 
 ```mermaid
 sequenceDiagram
@@ -40,12 +54,22 @@ sequenceDiagram
     Note over C,B: orders-0의 기존 리더 A 장애
     Z-->>C: 브로커 등록 상태 변경 통지
     Note over C,B: 컨트롤러가 B를 리더로 결정
-    C->>Z: orders-0의 리더 B를 기록
+    C->>Z: orders-0의 리더 B를 기록 요청
+    Z-->>C: ZooKeeper 과반수에 기록 확인 · 쓰기 성공
     C->>B: 리더 변경 통지
     C->>O: 새 메타데이터 통지
 ```
 
-KIP-500이 지적한 문제는 ZooKeeper가 합의를 못 한다는 게 아니다. Kafka 쪽에서 보면 변화가 단일 메타데이터 이벤트 로그로 전달되지 않고, 외부 저장소·Watch·브로커 통지를 맞춰야 했다는 점이다. 일부 통지를 놓치면 브로커 상태가 달라질 수 있고, 별도 ZooKeeper 클러스터를 운영하는 비용도 있다.
+### 왜 이 방식을 바꿨을까?
+
+브로커 A가 멈춰 `orders-0`의 리더가 B로 바뀌는 순간, 다른 브로커 C가 컨트롤러와 잠깐 통신하지 못했다고 하자.
+
+- **ZooKeeper 모드:** 컨트롤러가 ZooKeeper에 “**새 리더는 B**”라고 기록하는 것과 C에 그 사실을 알리는 것은 별개다. C가 알림을 놓치고 재시도도 실패하면, ZooKeeper에는 B라고 적혀 있어도 C는 한동안 A를 리더로 알고 있을 수 있다. ZooKeeper에 기록했다고 해서 브로커의 정보까지 자동으로 바뀌는 건 아니다.
+- **KRaft 모드:** Kafka는 리더 변경을 **번호가 붙은 로그**에 기록한다. C가 `41번`까지 읽고 연결이 끊겼다면, 돌아와서 `42번`부터 가져오면 된다. C가 연결이 끊긴 동안 최신 상태가 되는 건 아니지만, **놓친 변경을 어디서부터 다시 읽을지** 알 수 있다.
+
+[KIP-500](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)이 제안한 핵심은 ZooKeeper의 합의 기능을 더 빠른 것으로 바꾸자는 게 아니라, **Kafka 내부의 같은 로그를 기준으로 브로커들이 변경을 순서대로 따라가게 하자**는 것이다. 브로커는 평소에 전체 상태를 다시 받는 대신 새로 바뀐 내용만 가져갈 수 있어, 파티션이 많아질 때 메타데이터를 전달하는 부담도 줄일 수 있다.
+
+운영도 단순해진다. 예전에는 Kafka뿐 아니라 ZooKeeper도 별도로 설치하고 설정하고 감시해야 했다. KRaft에서는 별도 ZooKeeper 클러스터가 필요 없지만, **메타데이터 로그를 관리하는 Kafka Controller는 여전히 운영해야 한다.**
 
 ## 3. KRaft 모드: Kafka 컨트롤러들이 메타데이터 로그를 복제
 
@@ -53,7 +77,7 @@ KIP-500이 지적한 문제는 ZooKeeper가 합의를 못 한다는 게 아니�
 
 ### Quorum: 몇 대가 있어야 진행할 수 있을까?
 
-**Quorum(정족수)**은 결정에 필요한 최소 참여 수다. KRaft에서는 **투표권이 있는 컨트롤러의 과반수**가 기준이다. `K1`, `K2`, `K3`가 투표권을 가진다면 **3대 중 2대**가 필요하다. 문서에서 **Controller Quorum**이라고 할 때는 이처럼 메타데이터 로그를 복제하고 리더를 뽑는 **컨트롤러 그룹**을 가리킨다. 브로커는 브로커 역할로는 투표하지 않는다.
+**Quorum**은 결정에 필요한 최소 참여 수다. KRaft에서는 **투표권이 있는 컨트롤러의 과반수**가 기준이다. 여기서 `K1`, `K2`, `K3`는 Controller 세 대를 구분하기 위한 예시 이름이다. 이 세 대가 투표권을 가진다면 **3대 중 2대**가 필요하다. 문서에서 **Controller Quorum**이라고 할 때는 이처럼 메타데이터 로그를 복제하고 리더를 뽑는 **컨트롤러 그룹**을 가리킨다. 브로커는 브로커 역할로는 투표하지 않는다.
 
 과반수를 쓰면 어느 두 과반수 집합도 적어도 한 대는 겹친다. 예를 들어 `K1·K2`가 기억하는 확정 기록이 있을 때 `K2·K3`가 다음 리더 선출에 참여하면 `K2`가 겹친다. **겹치는 서버가 있다는 것만으로 안전한 게 아니라**, Raft가 후보의 로그가 투표자의 로그만큼 최신인지 확인하는 투표 규칙을 함께 적용해 확정된 기록을 보존한다.
 
@@ -61,7 +85,7 @@ KIP-500이 지적한 문제는 ZooKeeper가 합의를 못 한다는 게 아니�
 
 1. **먼저 컨트롤러 리더를 뽑는다.** 예를 들어 `K1`이 자기 표를 포함해 과반 표를 얻으면 **Active Controller**가 된다. 이 리더는 파티션 메시지를 받는 리더가 아니라, 클러스터 메타데이터 로그를 관리하는 리더다.
 2. **파티션 리더 변경을 로그에 적는다.** `orders-0`을 맡던 브로커 A가 죽으면 `K1`이 동기화된 복제본을 가진 브로커 B를 새 파티션 리더로 정한다. 그리고 자기 로그에 `42번: orders-0 리더를 B로 변경`을 추가한다. **K1 혼자 적은 시점에는 아직 확정이 아니다.**
-3. **과반수에 복제되면 변경을 확정한다.** `K2`가 `K1`에 새 기록을 요청(Fetch)해 자기 로그에 저장한다. `K1`이 후속 Fetch에서 `K2`도 `42번`을 저장한 것을 확인하면 과반수(`K1·K2`)에 복제됐으므로 이 변경을 **커밋**할 수 있다. `K3`와 브로커들의 응답까지 기다릴 필요는 없다.
+3. **과반수에 복제되면 변경을 확정한다.** `K2`는 `K1`에 `Fetch`를 보내 새 기록을 받아 자기 로그에 저장한다. `K2`가 다음 `Fetch`에서 `43번`부터 요청하면 `K1`은 `K2`가 `42번`까지 저장했다는 걸 안다. 이제 두 대(`K1`과 `K2`)에 같은 기록이 있으므로 이 변경을 **커밋**할 수 있다. B를 파티션 리더로 할지 투표하는 게 아니라, `42번`의 기록이 과반수에 저장됐는지 확인하는 것이다. `K3`와 브로커들의 응답까지 기다릴 필요는 없다.
 4. **브로커가 확정된 변경을 읽고 적용한다.** 변경 순간에 연결이 끊긴 브로커 C가 `41번`까지 읽었다면, 재연결해 **`42번`부터** 가져와 적용하면 된다. 별도 통지가 도착했는지 확인하는 게 아니라, 브로커가 자기 위치에서 같은 로그를 따라간다.
 5. **Active Controller가 죽으면 다시 선출한다.** `K1`이 멈춰도 `K2`와 `K3`가 서로 통신하고 선출 조건을 충족하면 새 Active Controller가 **이미 확정된 `42번`을 유지한 채** 이어받는다. 반대로 컨트롤러가 한 대만 남으면 새 메타데이터 변경을 확정할 수 없다.
 
@@ -109,7 +133,8 @@ graph TD
 | 비교 기준 | ZooKeeper 모드 | KRaft 모드 |
 | --- | --- | --- |
 | 메타데이터의 기준 | 외부 ZooKeeper의 상태 | Kafka 내부의 복제된 메타데이터 로그 |
-| Active Controller 선출 | ZooKeeper를 이용해 브로커 중 선출 | Controller Quorum 내에서 Raft로 선출 |
+| Active Controller 선출 | ZooKeeper에 `/controller`를 먼저 등록한 브로커 | Controller Quorum 내에서 Raft로 선출 |
+| 리더 변경을 확정하는 곳 | ZooKeeper 서버들이 쓰기 기록을 Zab으로 확정 | Kafka Controller들이 메타데이터 로그를 Raft로 확정 |
 | 브로커가 변경을 받는 방식 | 컨트롤러의 변경 통지 등 | 메타데이터 로그에서 변경을 가져와 적용 |
 | 운영 책임 | Kafka와 별도 ZooKeeper 클러스터 | ZooKeeper 의존성은 사라지지만 Controller Quorum은 운영해야 함 |
 
@@ -131,11 +156,11 @@ graph TD
     class FINAL,UPGRADE done;
 ```
 
-## 발표 정리
+## 정리
 
-앞 발표인 파티션 재균형화에서는 **누가 어느 파티션을 맡을지** 결정하는 문제를 봤다. 여기서는 **결정된 배치와 리더 변경을 어디에 기록하고 어떻게 알려줄지**를 봤다. Cassandra의 토큰 할당과 Kafka의 KRaft는 같은 문제의 대안이 아니다. 두 발표는 “배치가 바뀐 다음, 다른 구성원은 그 사실을 어떻게 알까?”라는 질문으로 이어진다.
+ZooKeeper 모드에서는 Kafka 컨트롤러가 리더 변경을 ZooKeeper에 기록하고 브로커에 따로 알린다. KRaft에서는 컨트롤러 과반수에 변경 기록이 복제되면 확정되고, 브로커는 로그에서 확정된 변경을 가져온다. 두 모드 모두 메시지 본문은 브로커의 파티션에 저장된다.
 
-**청중 질문:** 컨트롤러가 3대인데 2대가 통신 불능이라면, 브로커가 가진 기존 메시지와 *새로운 파티션 리더 변경의 커밋*은 어떻게 구분해야 할까? 전자는 Broker의 데이터이고, 후자는 과반수가 필요한 Controller Quorum의 메타데이터 변경이다.
+**생각해 볼 질문:** 컨트롤러가 3대인데 2대가 통신 불능이라면, 브로커가 가진 기존 메시지와 *새로운 파티션 리더 변경의 커밋*은 어떻게 구분해야 할까? 전자는 Broker의 데이터이고, 후자는 과반수가 필요한 Controller Quorum의 메타데이터 변경이다.
 
 ## 더 볼 자료
 
@@ -150,12 +175,15 @@ graph TD
 
 ## 출처
 
-- [Cassandra 3.0.0 소스: ReplicationAwareTokenAllocator.java](https://raw.githubusercontent.com/apache/cassandra/cassandra-3.0.0/src/java/org/apache/cassandra/dht/tokenallocator/ReplicationAwareTokenAllocator.java)
+- [Apache ZooKeeper — 프로젝트 소개](https://zookeeper.apache.org/)
+- [Apache ZooKeeper — Ephemeral Nodes](https://zookeeper.apache.org/doc/r3.8.4/zookeeperProgrammers.html#Ephemeral+Nodes)
+- [Apache ZooKeeper — Atomic Broadcast와 Quorum](https://zookeeper.apache.org/doc/r3.8.4/zookeeperInternals.html)
+- [Apache Kafka 3.9.0 — ZooKeeper에 Active Controller 등록하는 소스](https://github.com/apache/kafka/blob/3.9.0/core/src/main/scala/kafka/zk/KafkaZkClient.scala#L123-L174)
+- [Apache Kafka 3.9 — Introduction](https://kafka.apache.org/39/getting-started/introduction/)
 - [Apache Kafka: KIP-500 — Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
 - [Apache Kafka: KIP-595 — A Raft Protocol for the Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum)
 - [Apache Kafka: KIP-833 — Mark KRaft as Production Ready](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/211882739/KIP-833+Mark+KRaft+as+Production+Ready)
 - [Apache Kafka 3.9.0 릴리스 발표](https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement)
 - [Apache Kafka 4.0.0 릴리스 발표](https://kafka.apache.org/blog/2025/03/18/apache-kafka-4.0.0-release-announcement)
 - [Apache Kafka 4.0 문서: KRaft vs ZooKeeper](https://kafka.apache.org/40/getting-started/zk2kraft)
-- [DDIA 1판 6장: Request Routing (영문 본문 재게시)](https://ebrary.net/64754/computer_science/request_routing)
 - [Apache Kafka: KIP-866 — ZooKeeper to KRaft Migration](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/225153708/KIP-866+ZooKeeper+to+KRaft+Migration)
