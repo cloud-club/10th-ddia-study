@@ -46,18 +46,11 @@ ZooKeeper에는 Kafka가 Active Controller의 ID를 적는 `/controller`라는 �
 3. **Kafka Active Controller가 브로커들에 따로 알린다.** B에는 `LeaderAndIsr`로 리더 역할을 시작하라고 알리고, 살아 있는 브로커들에는 `UpdateMetadata`로 새 리더 정보를 전달한다. **ZooKeeper에 기록을 확정하는 일과 브로커에 알리는 일은 별개**다.
 
 ```mermaid
-sequenceDiagram
-    participant Z as ZooKeeper
-    participant C as Kafka Controller
-    participant B as Broker B
-    participant O as 다른 브로커
-    Note over C,B: orders-0의 기존 리더 A 장애
-    Z-->>C: 브로커 등록 상태 변경 통지
-    Note over C,B: 컨트롤러가 B를 리더로 결정
-    C->>Z: orders-0의 리더 B를 기록 요청
-    Z-->>C: ZooKeeper 과반수에 기록 확인 · 쓰기 성공
-    C->>B: 리더 변경 통지
-    C->>O: 새 메타데이터 통지
+graph TD
+    CTRL["Controller<br/>B를 새 리더로 선택"]
+    ZK["ZooKeeper<br/>Zab으로 쓰기 확정"]
+    BROKERS["Controller<br/>Broker에 변경 통지"]
+    CTRL --> ZK --> BROKERS
 ```
 
 ### 왜 이 방식을 바꿨을까?
@@ -90,38 +83,28 @@ sequenceDiagram
 5. **Active Controller가 죽으면 다시 선출한다.** `C1`이 멈춰도 `C2`와 `C3`가 서로 통신하고 선출 조건을 충족하면 새 Active Controller가 **이미 확정된 `42번`을 유지한 채** 이어받는다. 반대로 컨트롤러가 한 대만 남으면 새 메타데이터 변경을 확정할 수 없다.
 
 ```mermaid
-sequenceDiagram
-    participant C1 as C1 컨트롤러 리더
-    participant C2 as C2 컨트롤러
-    participant C3 as C3 컨트롤러
-    participant C as 브로커 C
-    Note over C1,C3: C1이 이미 과반 표로 선출됨
-    Note over C1,C: 브로커 A 장애 · 브로커 C는 잠시 연결 끊김
-    C1->>C1: 42번 추가 · orders-0 리더를 B로 변경
-    C2->>C1: 42번부터 Fetch
-    C1-->>C2: 42번 반환 · C2에 저장
-    C2->>C1: 후속 Fetch · 43번부터 요청
-    Note over C1,C3: C1과 C2에 복제 확인 · 42번 커밋
-    C->>C1: 재연결 · 42번부터 Fetch
-    C1-->>C: 42번 전달 · C가 확정된 변경 적용
+graph TD
+    WRITE["C1: 42번 추가"]
+    COPY["C2: 42번 복제<br/>다음 Fetch는 43번부터"]
+    COMMIT["C1: 과반수 복제 확인<br/>42번 커밋"]
+    APPLY["Broker C: 42번부터 읽기"]
+    WRITE --> COPY --> COMMIT --> APPLY
 ```
 
-두 시퀀스는 같은 `orders-0` 장애 이후의 메타데이터 흐름을 보여주는 개념도다. KRaft 그림의 핵심은 **컨트롤러 과반이 변경을 확정하는 일**과 **브로커가 확정된 변경을 읽는 일**이 별개라는 점이다. 브로커가 동시에 최신이 되는 것도 아니다. 실제 Fetch와 커밋 위치 확인에 필요한 메시지는 단순화했다.
+두 도식은 같은 `orders-0` 장애 이후의 메타데이터 흐름을 보여준다. KRaft 그림의 핵심은 **컨트롤러 과반이 변경을 확정하는 일**과 **브로커가 확정된 변경을 읽는 일**이 별개라는 점이다. 브로커가 동시에 최신이 되는 것도 아니다. 실제 Fetch와 커밋 위치 확인에 필요한 메시지는 단순화했다.
 
 **두 모드 모두 메시지 본문은 Kafka 브로커의 파티션에 저장된다.** 컨트롤러의 Raft 로그에 들어가는 건 메시지가 아니라 Topic, Partition, Replica, Leader 같은 클러스터 메타데이터의 변경이다. 따라서 KRaft 도입을 “일반 토픽 메시지도 Raft로 복제한다”는 뜻으로 해석하면 안 된다.
 
 ```mermaid
 graph TD
-    EVENT{"무엇을 기록하나?"}
-    EVENT --> META["Control Plane: 리더 변경"]
-    EVENT --> MSG["Data Plane: 주문 메시지 본문"]
-    META -->|"ZooKeeper 모드"| ZK["ZooKeeper의 클러스터 상태"]
-    META -->|"KRaft 모드"| KRAFT["KRaft 메타데이터 로그"]
-    MSG -->|"두 모드 동일"| PART["Kafka 브로커의 orders-0 파티션 로그"]
+    META["리더 변경<br/>ZooKeeper 상태 또는 KRaft 로그"]
+    DATA["주문 메시지<br/>Partition Log"]
+    META --- DATA
+    linkStyle 0 stroke:transparent;
     classDef control fill:#e0ebff,stroke:#375d9d,color:#172f57;
     classDef data fill:#d2f3e7,stroke:#137354,color:#092e25;
-    class META,ZK,KRAFT control;
-    class MSG,PART data;
+    class META control;
+    class DATA data;
 ```
 
 ## 4. 무엇이 단순해지고 무엇이 남았나?
@@ -152,25 +135,11 @@ graph TD
 
 **주문 메시지 본문은 두 모드 모두 `orders-0`의 Partition Log에 저장한다.** 위 표의 번호는 Metadata Log의 위치라서 주문 메시지의 offset과는 별개다.
 
-### Kafka 버전별 전환 과정
+### Kafka의 KRaft 도입 버전
 
-전환은 한 번에 일어나지 않았다. Kafka **3.3**에서 KRaft가 신규 클러스터에 대해 운영 가능하다고 선언됐고, **3.9**는 ZooKeeper 모드가 남은 마지막 릴리스 계열이자 마이그레이션의 다리 역할을 했다. **4.0**부터는 KRaft만 지원하므로, ZooKeeper 기반 클러스터는 4.0으로 올리기 전에 지원되는 3.x 버전에서 메타데이터를 먼저 마이그레이션해야 한다.
-
-**기존 ZooKeeper 클러스터의 전환 개념도:** 마이그레이션 중에는 롤백이 가능하도록 두 저장소에 메타데이터를 기록한다.
-최종 확정 후에는 ZooKeeper 모드로 롤백할 수 없다.
-
-```mermaid
-graph TD
-    OLD["ZooKeeper 모드의 Kafka"] --> BRIDGE["전환용 3.x 버전 사용: 예 3.9"]
-    BRIDGE --> COPY["기존 ZooKeeper 메타데이터를 KRaft 로그로 이전"]
-    COPY --> DUAL["전환 중: KRaft와 ZooKeeper에 이중 기록"]
-    DUAL --> FINAL["최종 확정: KRaft만 사용"]
-    FINAL --> UPGRADE["Kafka 4.0으로 업그레이드 가능"]
-    classDef transition fill:#fff0cc,stroke:#9b6500,color:#4f3300;
-    classDef done fill:#d2f3e7,stroke:#137354,color:#092e25;
-    class DUAL transition;
-    class FINAL,UPGRADE done;
-```
+- **Kafka 2.8:** KRaft를 테스트용으로 처음 공개했다.
+- **Kafka 3.3:** 신규 클러스터에서 KRaft를 운영 환경에 사용할 수 있게 됐다.
+- **Kafka 4.0:** ZooKeeper 모드를 제거하고 KRaft만 지원한다.
 
 ## 정리
 
@@ -198,6 +167,7 @@ ZooKeeper 모드에서는 Kafka 컨트롤러가 리더 변경을 ZooKeeper에 �
 - [Apache Kafka 3.9 — Introduction](https://kafka.apache.org/39/getting-started/introduction/)
 - [Apache Kafka: KIP-500 — Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
 - [Apache Kafka: KIP-595 — A Raft Protocol for the Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum)
+- [Apache Kafka 2.8.0 릴리스 발표](https://blogsarchive.apache.org/kafka/entry/what-s-new-in-apache5)
 - [Apache Kafka: KIP-833 — Mark KRaft as Production Ready](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/211882739/KIP-833+Mark+KRaft+as+Production+Ready)
 - [Apache Kafka 3.9.0 릴리스 발표](https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement)
 - [Apache Kafka 4.0.0 릴리스 발표](https://kafka.apache.org/blog/2025/03/18/apache-kafka-4.0.0-release-announcement)
