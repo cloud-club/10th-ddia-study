@@ -15,15 +15,23 @@ summary: 같은 파티션 리더 변경을 따라가며 ZooKeeper의 상태 저�
 
 > Kafka가 바꾼 것은 메시지의 저장 위치가 아니라, **파티션 배치와 리더 변경을 누가 확정하고 어떤 방식으로 공유하느냐**다.
 
-## 1. Kafka는 파티션 리더가 바뀌면 어떻게 알릴까?
+## 1. Kafka는 주문 메시지를 어디에 저장할까?
 
-Kafka에서 파티션 리더가 바뀌면, 브로커들은 어느 노드가 새 리더인지 알아야 한다. **누가 리더 변경을 결정하고, 어디에 기록하며, 다른 브로커는 어떻게 알게 될까?** ZooKeeper 모드와 KRaft 모드는 이 과정이 다르다.
+주문 서비스가 주문이 들어올 때마다 메시지를 남기고, 배송 서비스가 나중에 읽는다고 하자. Kafka는 두 서비스 사이에서 이 메시지를 **저장해 두고, 다른 서비스가 자기 속도로 읽을 수 있게 하는 시스템**이다. 메시지를 쓰는 쪽이 **Producer**, 읽는 쪽이 **Consumer**, Kafka를 구성하는 서버 한 대가 **Broker**다.
 
-`orders-0` 파티션에서 브로커 A가 **Partition Leader**, B가 동기화된 Replica라고 하자. A가 죽으면, B를 리더로 바꾸었다는 정보가 일관되게 확정되고 브로커들에 반영돼야 한다. **어느 브로커가 `orders-0`의 리더인가**가 여기서 바뀌는 메타데이터다. **누가 Kafka 클러스터 전체를 관리하는 Active Controller인가**는 이와 다른 리더 선출 문제다.
+- **Topic**은 메시지를 종류별로 모으는 이름이다. 이 예에서는 주문 메시지가 `orders` Topic으로 들어간다.
+- **Partition**은 Topic 안에서 메시지를 순서대로 쌓는 로그 하나다. `orders`를 여러 Partition으로 나누면 여러 Broker에서 나눠 처리할 수 있다. 여기서는 그중 `orders-0` 하나만 본다.
+- **Replica**는 같은 Partition을 다른 Broker에도 저장한 사본이다. A와 B가 `orders-0`을 각각 저장한다고 하자. A가 **Partition Leader**라면 Producer는 A에 쓰고, B는 A의 기록을 따라가며 복제한다.
+
+### Partition Leader와 Active Controller는 뭐가 다를까?
+
+A가 멈추면 `orders-0`에 더 이상 A로 쓸 수 없다. 다른 Broker들이 새 리더를 알려면 먼저 Kafka 안에서 **누가 A 대신 이 Partition을 맡을지** 정해야 한다. 이 결정을 내리는 역할이 **Active Controller**다.
+
+**Partition Leader는 한 Partition의 메시지를 처리하고, Active Controller는 클러스터 전체의 Partition 배치와 리더 변경을 관리한다.** 예를 들어 Active Controller가 기록을 따라잡은 B를 `orders-0`의 새 리더로 정하면, `orders-0`의 리더가 B라는 정보가 바뀐다. 이 정보가 **메타데이터**다. ZooKeeper와 KRaft의 차이는 이 변경을 기록하고 브로커들에게 전달하는 과정에 있다.
 
 ## 2. ZooKeeper 모드: 외부 저장소 + Kafka 컨트롤러의 변경 통지
 
-1. **컨트롤러를 정한다.** Kafka 브로커 중 하나가 ZooKeeper를 이용해 **Active Controller**로 선출된다. ZooKeeper는 외부 메타데이터 저장소이자 컨트롤러 선출에 쓰이는 조정 서비스다.
+1. **Active Controller를 뽑는다.** ZooKeeper 모드에서는 Kafka 브로커 중 한 대가 이 역할을 맡는다. ZooKeeper는 누가 이 역할을 맡을지 정하는 데 쓰이고, Kafka의 메타데이터도 저장한다.
 2. **파티션 리더를 바꾼다.** 브로커 A의 장애를 감지하면, Kafka 컨트롤러가 적격 Replica인 B를 `orders-0`의 새 리더로 정하고 바뀐 상태를 ZooKeeper에 기록한다. **ZooKeeper가 Kafka 파티션 리더를 대신 결정하는 것은 아니다.**
 3. **변경을 알린다.** 기존 설계에서는 컨트롤러가 `LeaderAndIsr`나 `UpdateMetadata` 같은 요청을 브로커로 보낸다. 외부 저장소의 상태, 컨트롤러가 메모리에 가진 상태, 브로커가 전달받은 상태를 맞춰야 한다.
 
@@ -146,6 +154,7 @@ ZooKeeper 모드에서는 Kafka 컨트롤러가 리더 변경을 ZooKeeper에 �
 
 ## 출처
 
+- [Apache Kafka 3.9 — Introduction](https://kafka.apache.org/39/getting-started/introduction/)
 - [Apache Kafka: KIP-500 — Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
 - [Apache Kafka: KIP-595 — A Raft Protocol for the Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum)
 - [Apache Kafka: KIP-833 — Mark KRaft as Production Ready](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/211882739/KIP-833+Mark+KRaft+as+Production+Ready)
