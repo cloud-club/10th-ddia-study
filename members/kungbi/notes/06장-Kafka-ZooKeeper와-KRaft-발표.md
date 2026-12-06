@@ -15,9 +15,9 @@ summary: 같은 파티션 리더 변경을 따라가며 ZooKeeper의 상태 저�
 
 > Kafka가 바꾼 것은 메시지의 저장 위치가 아니라, **파티션 배치와 리더 변경을 누가 확정하고 어떤 방식으로 공유하느냐**다.
 
-## 1. 책의 문장은 당시 Kafka에 대한 설명이다
+## 1. Kafka는 파티션 리더가 바뀌면 어떻게 알릴까?
 
-DDIA는 Kafka가 파티션 할당을 추적하는 데 **ZooKeeper**를 사용한다고 설명한다. 이 대목의 질문은 “파티션 배치가 달라지면 요청을 처리할 노드가 바뀌는데, 누가 최신 정보를 알고 있는가?”다. 책의 설명은 ZooKeeper 모드에 해당하며, Kafka **4.0부터는 ZooKeeper 모드가 제거돼 KRaft만 지원**한다.
+Kafka에서 파티션 리더가 바뀌면, 브로커들은 어느 노드가 새 리더인지 알아야 한다. **누가 리더 변경을 결정하고, 어디에 기록하며, 다른 브로커는 어떻게 알게 될까?** ZooKeeper 모드와 KRaft 모드는 이 과정이 다르다.
 
 `orders-0` 파티션에서 브로커 A가 **Partition Leader**, B가 동기화된 Replica라고 하자. A가 죽으면, B를 리더로 바꾸었다는 정보가 일관되게 확정되고 브로커들에 반영돼야 한다. **어느 브로커가 `orders-0`의 리더인가**가 여기서 바뀌는 메타데이터다. **누가 Kafka 클러스터 전체를 관리하는 Active Controller인가**는 이와 다른 리더 선출 문제다.
 
@@ -129,7 +129,7 @@ graph TD
 
 ## 정리
 
-파티션 재균형화는 **누가 어느 파티션을 맡을지** 결정하는 문제다. Cassandra의 토큰 할당은 이 문제의 사례다. Kafka의 KRaft는 **결정된 배치와 리더 변경을 어디에 기록하고, 어떻게 확정해 브로커와 공유할지**를 다룬다.
+ZooKeeper 모드에서는 Kafka 컨트롤러가 리더 변경을 ZooKeeper에 기록하고 브로커에 따로 알린다. KRaft에서는 컨트롤러 과반수에 변경 기록이 복제되면 확정되고, 브로커는 로그에서 확정된 변경을 가져온다. 두 모드 모두 메시지 본문은 브로커의 파티션에 저장된다.
 
 **생각해 볼 질문:** 컨트롤러가 3대인데 2대가 통신 불능이라면, 브로커가 가진 기존 메시지와 *새로운 파티션 리더 변경의 커밋*은 어떻게 구분해야 할까? 전자는 Broker의 데이터이고, 후자는 과반수가 필요한 Controller Quorum의 메타데이터 변경이다.
 
@@ -146,12 +146,10 @@ graph TD
 
 ## 출처
 
-- [Cassandra 3.0.0 소스: ReplicationAwareTokenAllocator.java](https://raw.githubusercontent.com/apache/cassandra/cassandra-3.0.0/src/java/org/apache/cassandra/dht/tokenallocator/ReplicationAwareTokenAllocator.java)
 - [Apache Kafka: KIP-500 — Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
 - [Apache Kafka: KIP-595 — A Raft Protocol for the Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum)
 - [Apache Kafka: KIP-833 — Mark KRaft as Production Ready](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/211882739/KIP-833+Mark+KRaft+as+Production+Ready)
 - [Apache Kafka 3.9.0 릴리스 발표](https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement)
 - [Apache Kafka 4.0.0 릴리스 발표](https://kafka.apache.org/blog/2025/03/18/apache-kafka-4.0.0-release-announcement)
 - [Apache Kafka 4.0 문서: KRaft vs ZooKeeper](https://kafka.apache.org/40/getting-started/zk2kraft)
-- [DDIA 1판 6장: Request Routing (영문 본문 재게시)](https://ebrary.net/64754/computer_science/request_routing)
 - [Apache Kafka: KIP-866 — ZooKeeper to KRaft Migration](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/225153708/KIP-866+ZooKeeper+to+KRaft+Migration)
