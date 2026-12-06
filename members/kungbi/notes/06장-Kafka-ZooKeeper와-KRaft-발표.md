@@ -152,25 +152,11 @@ graph TD
 
 **주문 메시지 본문은 두 모드 모두 `orders-0`의 Partition Log에 저장한다.** 위 표의 번호는 Metadata Log의 위치라서 주문 메시지의 offset과는 별개다.
 
-### Kafka 버전별 전환 과정
+### Kafka의 KRaft 도입 버전
 
-전환은 한 번에 일어나지 않았다. Kafka **3.3**에서 KRaft가 신규 클러스터에 대해 운영 가능하다고 선언됐고, **3.9**는 ZooKeeper 모드가 남은 마지막 릴리스 계열이자 마이그레이션의 다리 역할을 했다. **4.0**부터는 KRaft만 지원하므로, ZooKeeper 기반 클러스터는 4.0으로 올리기 전에 지원되는 3.x 버전에서 메타데이터를 먼저 마이그레이션해야 한다.
-
-**기존 ZooKeeper 클러스터의 전환 개념도:** 마이그레이션 중에는 롤백이 가능하도록 두 저장소에 메타데이터를 기록한다.
-최종 확정 후에는 ZooKeeper 모드로 롤백할 수 없다.
-
-```mermaid
-graph TD
-    OLD["ZooKeeper 모드의 Kafka"] --> BRIDGE["전환용 3.x 버전 사용: 예 3.9"]
-    BRIDGE --> COPY["기존 ZooKeeper 메타데이터를 KRaft 로그로 이전"]
-    COPY --> DUAL["전환 중: KRaft와 ZooKeeper에 이중 기록"]
-    DUAL --> FINAL["최종 확정: KRaft만 사용"]
-    FINAL --> UPGRADE["Kafka 4.0으로 업그레이드 가능"]
-    classDef transition fill:#fff0cc,stroke:#9b6500,color:#4f3300;
-    classDef done fill:#d2f3e7,stroke:#137354,color:#092e25;
-    class DUAL transition;
-    class FINAL,UPGRADE done;
-```
+- **Kafka 2.8:** KRaft를 테스트용으로 처음 공개했다.
+- **Kafka 3.3:** 신규 클러스터에서 KRaft를 운영 환경에 사용할 수 있게 됐다.
+- **Kafka 4.0:** ZooKeeper 모드를 제거하고 KRaft만 지원한다.
 
 ## 정리
 
@@ -198,6 +184,7 @@ ZooKeeper 모드에서는 Kafka 컨트롤러가 리더 변경을 ZooKeeper에 �
 - [Apache Kafka 3.9 — Introduction](https://kafka.apache.org/39/getting-started/introduction/)
 - [Apache Kafka: KIP-500 — Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
 - [Apache Kafka: KIP-595 — A Raft Protocol for the Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum)
+- [Apache Kafka 2.8.0 릴리스 발표](https://blogsarchive.apache.org/kafka/entry/what-s-new-in-apache5)
 - [Apache Kafka: KIP-833 — Mark KRaft as Production Ready](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/211882739/KIP-833+Mark+KRaft+as+Production+Ready)
 - [Apache Kafka 3.9.0 릴리스 발표](https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement)
 - [Apache Kafka 4.0.0 릴리스 발표](https://kafka.apache.org/blog/2025/03/18/apache-kafka-4.0.0-release-announcement)
