@@ -8,6 +8,7 @@
 - [06. PostgreSQL과 MySQL(InnoDB), 둘 다 B 트리인데 무엇이 다른가](notes/06-pg-vs-innodb.md)
 - [07. 리더 없는 복제](notes/07-leaderless-replication.md)
 - [08. Aurora의 정족수 쓰기: 동기 복제인가, 비동기 복제인가](notes/08-aurora-quorum-write.md)
+- [09. 파티셔닝 기초: 원리, 복제와의 차이, Range vs Hash, 키 설계](notes/09-partitioning-basics.md)
 
 ## 실습 랩
 
