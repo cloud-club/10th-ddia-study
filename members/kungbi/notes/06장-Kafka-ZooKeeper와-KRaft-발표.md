@@ -137,9 +137,9 @@ graph TD
 
 ### Kafka의 KRaft 도입 버전
 
-- **Kafka 2.8:** KRaft를 테스트용으로 처음 공개했다.
-- **Kafka 3.3:** 신규 클러스터에서 KRaft를 운영 환경에 사용할 수 있게 됐다.
-- **Kafka 4.0:** ZooKeeper 모드를 제거하고 KRaft만 지원한다.
+- **Kafka 2.8.0 (2021년 4월 19일):** KRaft를 테스트용으로 처음 공개했다.
+- **Kafka 3.3.1 (2022년 10월 3일):** 신규 클러스터에서 KRaft를 운영 환경에 사용할 수 있게 됐다.
+- **Kafka 4.0.0 (2025년 3월 18일):** ZooKeeper 모드를 제거하고 KRaft만 지원한다.
 
 ## 정리
 
@@ -167,6 +167,7 @@ ZooKeeper 모드에서는 Kafka 컨트롤러가 리더 변경을 ZooKeeper에 �
 - [Apache Kafka 3.9 — Introduction](https://kafka.apache.org/39/getting-started/introduction/)
 - [Apache Kafka: KIP-500 — Replace ZooKeeper with a Self-Managed Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/123898922/KIP-500+Replace+ZooKeeper+with+a+Self-Managed+Metadata+Quorum)
 - [Apache Kafka: KIP-595 — A Raft Protocol for the Metadata Quorum](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/148647470/KIP-595+A+Raft+Protocol+for+the+Metadata+Quorum)
+- [Apache Kafka — 버전별 릴리스 날짜](https://kafka.apache.org/community/downloads/)
 - [Apache Kafka 2.8.0 릴리스 발표](https://blogsarchive.apache.org/kafka/entry/what-s-new-in-apache5)
 - [Apache Kafka: KIP-833 — Mark KRaft as Production Ready](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/211882739/KIP-833+Mark+KRaft+as+Production+Ready)
 - [Apache Kafka 3.9.0 릴리스 발표](https://kafka.apache.org/blog/2024/11/06/apache-kafka-3.9.0-release-announcement)
