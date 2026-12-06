@@ -59,21 +59,78 @@ Spanner의 `HOT_ROW`, CockroachDB의 `popular key`는 DB가 "쪼개 봤는데 �
 
 ### 3. 찾았다면 어떻게 푸나
 
+먼저 공통 전제: 파티션 하나(DB 서버 하나)가 1초에 처리할 수 있는 양에는 한계가 있다(예: DynamoDB는 파티션당 초당 쓰기 1,000 단위). 핫 키 문제는 키 하나에 그 한계보다 많은 요청이 오는 것이다. 그래서 모든 해결책은 셋 중 하나다. 요청을 **여러 곳으로 나누거나**, 요청 **횟수 자체를 줄이거나**, 요청을 **시간상으로 편다**.
+
 쓰기 핫 키와 읽기 핫 키는 푸는 방법이 다르다. 책은 쓰기만 다룬다.
 
 **3-1. 쓰기 핫 키**
 
-1. **키 쪼개기(write sharding)** (책 205쪽): `post:777:likes:0` ~ `:N`에 나눠 쓰고 읽을 때 합친다. DynamoDB 가이드는 파티션 하나의 쓰기 한도가 초당 1,000 단위이므로 N을 "키당 초당 예상 쓰기 ÷ 1,000"으로 잡으라고 한다. 대가는 읽기 N배와 쪼갠 키 관리다.
-2. **쓰기 모으기**: 메모리나 Redis `INCR`로 모았다가 몇 초마다 일괄 반영한다(일반적인 패턴). 대가는 반영 지연과 유실 위험이다.
-3. **큐로 흡수**: Kafka가 폭주를 받아 두고 소비자가 일정 속도로 처리한다. 다만 Kafka 기본 파티셔너도 키를 murmur2로 해시해 같은 키를 같은 파티션으로 보내므로, 핫 키를 파티션 키로 쓰면 같은 문제가 생긴다.
+**① 키 쪼개기(write sharding): 나누기** (책 205쪽). 초당 2만 건의 좋아요가 `post:777:likes`에 온다고 하자.
+
+- 안 쪼개면: 키가 하나라서 해시값도 하나, 파티션도 하나다. 한계가 1,000인 곳에 2만이 와서 터진다.
+- 쪼개면: 쓸 때마다 0~19 중 하나를 무작위로 골라 키 뒤에 붙인다. `INCR post:777:likes:7`, 다음 요청은 `INCR post:777:likes:13`. 키가 20개가 되니 해시값도 20개로 갈려 여러 파티션에 퍼진다. 키 하나당 초당 약 1,000건이다.
+- 읽을 때: `:0`~`:19` 20개를 모두 읽어 더해야 좋아요 수가 나온다. 읽기 비용이 20배다. 그래서 핫 키에만 쓰고 어떤 키를 쪼갰는지 따로 기록한다.
+- N 잡는 법: DynamoDB 가이드 기준 "키당 초당 예상 쓰기 ÷ 1,000". 초당 2만이면 0~19.
+
+<details>
+<summary>❓ 읽기 비용은 어떻게 줄이고, 쪼갠 키 목록은 어디에 쓰나?</summary>
+
+**읽기 비용 줄이기**
+
+- 한 번에 모아 읽기: `MGET post:777:likes:0 … :19`, DynamoDB는 `BatchGetItem`. 왕복이 20번에서 1번으로 줄어 응답 시간은 키 1개 읽기와 비슷해진다. 저장소가 읽는 양은 그대로 20개다.
+- 합계를 미리 계산해 두기(읽기가 많을 때 정석): 백그라운드 작업이 1초마다 20개를 더해 `post:777:likes:total`에 저장하고, 사용자는 total 하나만 읽는다. 대가는 최대 1초 지연이다. total에 읽기가 몰리면 3-2의 로컬 캐시·복제로 푼다.
+- 계산된 접미사: 무작위 대신 `user_id % 20`처럼 계산하면 "user 42가 좋아요 눌렀나?"는 `:2` 하나만 읽으면 된다. 합계에는 효과가 없다. (원문 확인: [DynamoDB write sharding 가이드](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html)의 "random suffixes" / "calculated suffixes" 절. 무작위면 모든 접미사를 조회해 합쳐야 하고 특정 항목은 어느 접미사에 썼는지 몰라 읽기 어렵다. 계산된 접미사면 OrderId로 접미사를 계산해 GetItem 한 번으로 읽는다. 날짜 전체를 읽을 땐 여전히 접미사 1~200을 모두 조회한다)
+
+**쪼갠 키 목록 쓰는 법**: `sharded_keys = {"post:777:likes": 20}`
+
+```python
+def incr_like(post_id):
+    key = f"post:{post_id}:likes"
+    n = sharded_keys.get(key)
+    if n:
+        redis.incr(f"{key}:{random.randrange(n)}")
+    else:
+        redis.incr(key)
+
+def get_likes(post_id):
+    key = f"post:{post_id}:likes"
+    if key in sharded_keys:
+        return redis.get(f"{key}:total")
+    return redis.get(key)
+```
+
+- 쓰기: 목록에 있으면 무작위 조각에, 없으면 원래 키에 쓴다.
+- 읽기: 목록에 있으면 total(또는 모아 읽기), 없으면 키 하나. 목록 덕분에 핫 키만 비싸게 읽는다.
+- 집계 작업: 목록에 있는 키만 돌면서 합산한다.
+- 운영: 2절 탐지 결과로 목록에 추가하고 앱 서버는 짧은 주기로 다시 읽는다. 쪼개기 시작할 때 원래 키의 값을 `:0`으로 옮기거나 합계에 포함한다. N을 늘리는 건 쉽고, 줄일 때는 없어지는 조각 값을 남는 조각에 합쳐야 한다.
+
+정리: 읽기 비용을 없애는 게 아니라, 쓰기를 나눈 대가를 집계 작업 하나가 대신 내게 하는 것이다. (일반적인 패턴을 정리한 것이고 특정 공식 문서 근거는 아니다)
+
+</details>
+
+**② 쓰기 모으기: 횟수 줄이기** (일반적인 패턴). "부하가 Redis로 옮겨간 것 아닌가?"는 절반만 맞다. 옮겨 가면서 부하의 크기가 작아진다.
+
+- DB에 바로: 좋아요 1번마다 `UPDATE posts SET likes = likes + 1`. 디스크 쓰기, 트랜잭션 로그, 행 잠금이 매번 일어난다. 1건이 무겁다.
+- Redis `INCR`: 메모리에서 숫자 하나 올린다. 1건이 매우 가벼워서 노드 하나가 DB보다 훨씬 많은 초당 요청을 받는다.
+- DB 반영: 5초마다 `UPDATE ... likes = likes + 9873` 한 번. DB 쓰기가 5초에 10만 번에서 1번으로 준다.
+- 즉 "무거운 쓰기 10만 번"을 "가벼운 연산 10만 번 + 무거운 쓰기 1번"으로 바꾼 것이다. Redis도 키 하나에 계속 몰리면 한계가 오는데, 그때는 ①처럼 Redis 키를 쪼개거나 앱 메모리에서 먼저 모은다.
+- 대가: DB 값이 최대 5초 늦고, 반영 전에 Redis가 죽으면 그 사이 값을 잃을 수 있다.
+
+**③ 큐로 흡수: 시간상으로 펴기**
+
+- 토픽: 메시지를 쌓아 두는 이름 붙은 로그(예: `like-events`).
+- 파티션: 토픽을 여러 조각으로 나눈 것. 조각마다 다른 브로커(서버)에 있을 수 있고, 조각 안에서는 순서가 보장된다. 처리량을 늘리는 단위다.
+- 컨슈머: 파티션에서 메시지를 꺼내 실제 일(DB 쓰기)을 하는 우리 앱 프로세스. 같은 컨슈머 그룹 안에서 파티션 하나는 컨슈머 하나가 맡는다.
+- 흐름: API 서버 → (메시지 키로 파티션 결정) → 파티션 0, 1, 2 … → 컨슈머 A, B, C → DB. 폭주가 와도 API는 넣기만 하고 바로 응답하고, 컨슈머는 DB가 버틸 속도로 꺼내 처리한다. 대가는 DB 반영 지연이다.
+- 함정: 메시지 키를 `post:777`로 주면 Kafka 기본 파티셔너가 키를 murmur2로 해시해서 그 키의 메시지를 전부 같은 파티션 → 같은 컨슈머 하나로 보낸다. DB의 "하나에 몰림"이 큐에서 다시 생긴다. 해결도 같다. 키에 접미사를 붙이거나, 순서가 필요 없으면 키 없이 보낸다.
 
 **3-2. 읽기 핫 키 (책에 없는 부분)**
 
-1. **캐시 + 로컬 캐시 2단**: Redis도 키 하나는 노드 하나에 있다. 핫 키만 앱 서버 메모리(Caffeine 등)에 한 번 더 둔다. 대가는 서버 간 값 불일치다.
-2. **핫 키 복제**: 여러 캐시 서버에 복사해 나눠 읽는다. Facebook memcache(NSDI 2013) 관련 강의 노트로만 확인했고 논문 원문은 아직 읽지 않았다.
-3. **요청 합치기(request coalescing)**: 같은 키에 동시에 온 요청 중 하나만 DB에 보내고 결과를 공유한다. Discord 사례(5절).
-4. **캐시 스탬피드 방지**: lease(Facebook memcache)는 첫 클라이언트만 DB에 가게 한다. XFetch(Vattani 외, VLDB 2015)는 만료 전에 확률적으로 미리 갱신한다.
-5. **warming**: 선착순 이벤트처럼 시간을 아는 폭주에 대비해 미리 준비한다. DynamoDB warm throughput(on-demand는 피크 24시간 전 권장, 올린 값은 못 낮춤), Spanner pre-splitting. 책 212쪽 사전 분할과 같은 생각이다.
+1. **로컬 캐시 2단: 나누기**. Redis도 키 하나는 노드 하나에 있다. 핫 키만 앱 서버 메모리(Caffeine 등)에 한 번 더 두면 Redis 노드 하나에 몰리던 읽기를 앱 서버 여러 대가 나눠 받는다. 대가는 서버 간 값 불일치다.
+2. **핫 키 복제: 나누기**. 같은 값을 캐시 서버 여러 대에 복사하고 골라 읽는다. Facebook memcache(NSDI 2013) 관련 강의 노트로만 확인했고 논문 원문은 아직 읽지 않았다. 대가는 값이 바뀔 때 복사본을 모두 무효화해야 한다는 것이다.
+3. **요청 합치기(request coalescing): 횟수 줄이기**. 같은 키에 동시에 온 요청 100개 중 하나만 DB에 보내고 나머지 99개는 결과를 공유한다. Discord 사례(5절).
+4. **캐시 스탬피드 방지: 횟수 줄이기**. 핫 키 캐시가 만료되는 순간 요청 100개가 한꺼번에 DB로 가는 문제다. lease(Facebook memcache)는 첫 요청만 DB에 보내고 나머지는 기다리게 한다. XFetch(Vattani 외, VLDB 2015)는 만료 전에 확률적으로 미리 갱신해서 만료 순간 자체를 없앤다.
+5. **warming: 미리 나눠 두기**. 선착순 이벤트처럼 폭주 시각을 알 때 미리 캐시를 채우거나 파티션을 쪼개 둔다. DynamoDB warm throughput(on-demand는 피크 24시간 전 권장, 올린 값은 못 낮춤), Spanner pre-splitting. 책 212쪽 사전 분할과 같은 생각이다.
 
 | 전략 | 대상 | 얻는 것 | 잃는 것 |
 | --- | --- | --- | --- |
@@ -133,6 +190,7 @@ Spanner의 `HOT_ROW`, CockroachDB의 `popular key`는 DB가 "쪼개 봤는데 �
 - [DynamoDB burst and adaptive capacity](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/burst-adaptive-capacity.html)
 - [DynamoDB split for heat (AWS Database Blog Part 2)](https://aws.amazon.com/blogs/database/part-2-scaling-dynamodb-how-partitions-hot-keys-and-split-for-heat-impact-performance)
 - [DynamoDB write sharding](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/data-modeling-blocks.html)
+- [DynamoDB write sharding: random / calculated suffixes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-sharding.html)
 - [DynamoDB partition key 설계 가이드](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html)
 - [DynamoDB Contributor Insights](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/contributorinsights_HowItWorks.html)
 - [DynamoDB Diagnosing throttling](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/throttling-diagnosing-workflow.html)
