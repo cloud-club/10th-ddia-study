@@ -162,4 +162,4 @@ IoT에 날짜 버킷을 붙이는 이유는 센서 하나의 데이터가 몇 �
 - [Data Modeling: Partition key and clustering columns — Apache Cassandra 문서](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/intro.html)
 - [Hashed Sharding — MongoDB 문서](https://www.mongodb.com/docs/manual/core/hashed-sharding/)
 - [Ranged Sharding — MongoDB 문서](https://www.mongodb.com/docs/manual/core/ranged-sharding/)
-- [kdyann 06. 파티셔닝](../../kdyann/notes/06-partitioning.md)
+- kdyann 노트 `members/kdyann/notes/06-partitioning.md` (같은 6장 전체 정리)
